@@ -318,3 +318,6 @@ table.monthly td { white-space: nowrap; }
 .mchart .vl { font-size: 11px; }
 .pdot { display: inline-block; width: 10px; height: 10px; background: #A9B4C6; vertical-align: -1px; }
 .mchart .vl { paint-order: stroke; stroke: var(--bg); stroke-width: 3.5px; stroke-linejoin: round; }
+
+/* 표 안 보조 숫자(건수 등) */
+td .muted { color: var(--muted); font-size: .82em; font-weight: 400; }

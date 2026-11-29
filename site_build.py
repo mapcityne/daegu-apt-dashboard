@@ -771,6 +771,48 @@ def size_section(q3, name, last):
             "같은 면적대끼리 비교했습니다.</p>" + "".join(out))
 
 
+def sido_size_section(q3, subs, short, last, min_n=5):
+    """시도 페이지: 시군구별 84㎡·59㎡ 최근 3개월 중위 거래가 비교(거래 min_n건 미만 칸은 '-')."""
+    k84, k59 = SIZES[0], SIZES[1]
+    def band(g, sz):
+        return g[(g["전용면적"] >= sz[2]) & (g["전용면적"] < sz[3])]
+    rows = []
+    for _, rg in subs.iterrows():
+        g = q3[q3["시군구코드"] == rg["sggcd"]]
+        a, b = band(g, k84), band(g, k59)
+        if len(a) < min_n and len(b) < min_n:
+            continue
+        top = None
+        if len(a) >= min_n:
+            agg = a.groupby("단지키").agg(단지명=("단지명", "first"), 중위=("거래금액_억", "median"),
+                                       건수=("거래금액_억", "size"))
+            top = agg.sort_values(["중위", "건수"], ascending=False).iloc[0]
+        rows.append(dict(code=rg["sggcd"], nm=rg["sggnm"],
+                         m84=a["거래금액_억"].median() if len(a) >= min_n else np.nan, n84=len(a),
+                         m59=b["거래금액_억"].median() if len(b) >= min_n else np.nan, n59=len(b), top=top))
+    if len(rows) < 2:
+        return ""
+    rows.sort(key=lambda r: (-(r["m84"] if pd.notna(r["m84"]) else -1), -(r["m59"] if pd.notna(r["m59"]) else -1)))
+    v = [r for r in rows if pd.notna(r["m84"])]
+    lead = ""
+    if len(v) >= 2:
+        hi, lo = v[0], v[-1]
+        lead = (f"전용 84㎡ 안팎 중위 거래가는 <b>{e(hi['nm'])} {eok(hi['m84'])}</b>으로 가장 높고, "
+                f"{e(lo['nm'])} {eok(lo['m84'])}으로 가장 낮아 {hi['m84'] / lo['m84']:.1f}배 차이입니다. ")
+    a84 = q3[(q3["전용면적"] >= k84[2]) & (q3["전용면적"] < k84[3])]
+    if len(a84) >= min_n:
+        lead += f"{e(short)} 전체 84㎡ 거래는 {len(a84):,}건, 중위 {eok(a84['거래금액_억'].median())}입니다."
+    def cell(m, n):
+        return f"<b>{eok(m)}</b> <span class='muted'>{n:,}건</span>" if pd.notna(m) else "-"
+    trs = [(f'<a href="{r["code"]}.html#size">{e(r["nm"])}</a>', cell(r["m84"], r["n84"]), cell(r["m59"], r["n59"]),
+            f"{e(r['top'].단지명)} {eok(r['top'].중위)}" if r["top"] is not None else "-") for r in rows]
+    return (f"<h2 id='size'>{e(short)} 시군구별 국민평형(84㎡)·59㎡ 시세</h2><p class='sub'>계약일 "
+            f"{last - pd.Timedelta(days=89):%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래(해제·직거래 제외)의 면적대별 "
+            f"중위 거래가입니다. 거래 {min_n}건 미만은 '-'로 두었고, 시군구를 누르면 단지별 순위를 볼 수 있습니다.</p>"
+            + (f"<p>{lead}</p>" if lead else "")
+            + table(["시군구", "84㎡ 중위", "59㎡ 중위", "84㎡ 중위가 가장 높은 단지"], trs))
+
+
 def dong_section(dg, sgg_nm, ref, show=12):
     """법정동(동네)별 최근 3개월 시세 — data 브랜치 dong.parquet 집계 그대로. 거래 3건 미만 동은 뺀다."""
     dg = dg[dg["거래수_3개월"].fillna(0) >= 3].dropna(subset=["중위거래가"])
@@ -1027,6 +1069,10 @@ def main():
         sg = stats[(stats["단계"] == "시군구") & (stats["상위"] == sido)].copy()
         sg["nm"] = sg["코드"].map(sname)
         sg = sg.sort_values("3개월", ascending=False, na_position="last")
+        ssz = sido_size_section(q3, subs, short, last)
+        body.append(ssz)
+        if ssz:
+            nav.append(("size", "면적별 시세"))
         mon = monthly_section(short, sido_month[sido], last, gen)
         body.append(mon)
         if mon:
@@ -1043,7 +1089,7 @@ def main():
         body.append(site.coupang)
         site.write(f"r/{sido}.html", f"{short} 아파트 실거래가 순위와 시군구별 시세 | 실거래가 리포트",
                    page_desc(short, s, firsts[0][2] if firsts else None, len(recent), ref,
-                             "시군구별 1위 거래와 가격 흐름, 많이 오른 아파트", firsts[0][1] if firsts else ""),
+                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트", firsts[0][1] if firsts else ""),
                    "".join(body), [("전국", "index.html"), (short, None)])
         sido_rows.append((sido, short, s))
         print(f"{short}: 시군구 {len(subs)}쪽", flush=True)

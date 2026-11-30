@@ -669,7 +669,7 @@ class Site:
 
     def side(self, path, up):
         """왼쪽 트리 메뉴: 시세 보기 / 지역별 시세(시도 ▸ 시군구) / 안내. 지금 보는 페이지와 그 시도를 펼쳐 둔다."""
-        cur_sido = path[2:4] if path.startswith("r/") else None
+        cur_sido = path[2:4] if path.startswith(("r/", "c/")) else None
 
         def link(href, text, cls=""):
             on = " on" if href == path else ""
@@ -758,7 +758,7 @@ def size_section(q3, name, last):
                                      최저=("거래금액_억", "min"), 최고=("거래금액_억", "max"),
                                      건수=("거래금액_억", "size"))
                .sort_values(["중위", "건수"], ascending=False).head(10))
-        rows = [(i + 1, e(r.단지명), f"<b>{eok(r.중위)}</b>",
+        rows = [(i + 1, cx_name(r.Index, r.단지명), f"<b>{eok(r.중위)}</b>",
                  eok(r.최저) if r.건수 > 1 else "-", eok(r.최고) if r.건수 > 1 else "-", f"{r.건수}건",
                  e(r.법정동), int(r.준공) if pd.notna(r.준공) else "-") for i, r in enumerate(agg.itertuples())]
         out.append(f'<h3 id="s{key}">{label}</h3><p class="sub">거래 {len(g):,}건, 전체 중위 거래가 '
@@ -846,12 +846,145 @@ def dong_section(dg, sgg_nm, ref, show=12):
             + f"<p>{e(' '.join(lines))}</p>" + table(head, rows[:show]) + rest)
 
 
+# ───────────────────────── 단지 페이지 ─────────────────────────
+CX_MIN = 50  # 최근 1년 거래(해제·직거래 제외)가 이만큼 넘는 단지만 페이지를 만든다(거래가 적은 빈 페이지 방지)
+
+
+CX_KEYS = set()  # 페이지가 만들어진 단지키 — 시군구 표의 단지명을 링크로 바꾸는 데 쓴다
+
+
+def cx_link(key, name, up="../"):
+    return f'<a href="{up}c/{key}.html">{e(name)}</a>'
+
+
+def cx_name(key, name):
+    return cx_link(key, name) if key in CX_KEYS else e(name)
+
+
+def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
+    """거래가 많은 단지마다 면적별 시세·월별 추이·최근 거래를 담은 페이지(c/<단지키>.html).
+    반환: {시군구코드: [(단지키, 단지명, 법정동, 1년 거래 수, 대표면적, 최근 대표면적 거래가)]} — 시군구 페이지의 링크용."""
+    y1 = t_px[t_px["계약일자"] > last - pd.Timedelta(days=365)]
+    cnt = y1.groupby("단지키").size()
+    keys = cnt[cnt >= CX_MIN].index
+    if not len(keys):
+        return {}
+    y1 = y1[y1["단지키"].isin(keys)]
+    CX_KEYS.update(keys)
+    px_g = {k: g for k, g in t_px[t_px["단지키"].isin(keys)].groupby("단지키")}
+    all_g = {k: g for k, g in t_all[t_all["단지키"].isin(keys)].groupby("단지키")}
+    pc_g = {k: g for k, g in pc.assign(단지키=pc["평형키"].str.split("#").str[0]).groupby("단지키")}
+    info = {}
+    for k, g in y1.groupby("단지키"):
+        g = g.sort_values("계약일자")
+        main = int(g["면적타입"].value_counts().idxmax())
+        lm = g[g["면적타입"] == main].iloc[-1]
+        l0 = g.iloc[-1]
+        info[k] = dict(nm=l0["단지명"], dong=l0["법정동"], sgg=l0["시군구코드"], sggnm=l0["시군구"], n=len(g),
+                       main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max())
+    by_sgg, by_dong = {}, {}
+    for k, v in info.items():
+        by_sgg.setdefault(v["sgg"], []).append(k)
+        by_dong.setdefault((v["sgg"], v["dong"]), []).append(k)
+    q0 = last - pd.Timedelta(days=89)
+    for k, v in info.items():
+        g, ga = px_g[k], all_g[k]
+        gy = g[g["계약일자"] > last - pd.Timedelta(days=365)]
+        built = f"{int(v['built'])}년 준공" if pd.notna(v["built"]) else ""
+        where = f"{short} {v['sggnm']} {v['dong']}"
+        chg = pc_g[k].set_index("면적타입")["1년전대비"] if k in pc_g else pd.Series(dtype=float)
+        # 면적별 시세
+        rows, lines = [], []
+        for a, ag in gy.groupby("면적타입"):
+            ag = ag.sort_values("계약일자")
+            lt = ag.iloc[-1]
+            aq = ag[ag["계약일자"] > q0]
+            hi = g[g["면적타입"] == a]["거래금액_억"].max()
+            c1 = pct(chg.get(a)) if a in chg.index and pd.notna(chg.get(a)) else "-"
+            rows.append((f"<b>{a}㎡</b>", f"{len(ag):,}건", f"<b>{eok(lt['거래금액_억'])}</b> "
+                         f"<span class='muted'>{lt['계약일자']:%y.%m.%d}</span>",
+                         eok(aq["거래금액_억"].median()) if len(aq) else "-",
+                         f"{eok(ag['거래금액_억'].min())}~{eok(ag['거래금액_억'].max())}" if len(ag) > 1 else "-",
+                         eok(hi), f'<span class="{sign_cls(c1)}">{c1}</span>' if c1 != "-" else "-"))
+        ma = gy[gy["면적타입"] == v["main"]].sort_values("계약일자")
+        mq = ma[ma["계약일자"] > q0]
+        lines.append(f"{e(v['nm'])}{josa(v['nm'], '은', '는')} {e(where)}의 {e(built + ' ') if built else ''}아파트로, 최근 1년 "
+                     f"<b>{len(gy):,}건</b>이 거래됐습니다(해제·직거래 제외).")
+        s = (f"가장 많이 거래된 전용 {v['main']}㎡의 최근 거래는 <b>{eok(ma['거래금액_억'].iloc[-1])}</b>"
+             f"({ma['계약일자'].iloc[-1]:%Y.%m.%d}, {int(ma['층'].iloc[-1]) if pd.notna(ma['층'].iloc[-1]) else '-'}층)")
+        if len(mq) >= 3:
+            s += f", 최근 3개월 중위 거래가는 {eok(mq['거래금액_억'].median())}({len(mq)}건)"
+        lines.append(s + "입니다.")
+        c1 = chg.get(v["main"]) if v["main"] in chg.index else np.nan
+        if pd.notna(c1):
+            lines.append(f"같은 면적 1년 전 같은 3개월과 비교하면 중위 거래가가 {pct(c1)} 변했습니다.")
+        # 대표 면적 월별
+        mg = g[(g["면적타입"] == v["main"]) & (g["계약월"] > last.to_period("M").to_timestamp() - pd.DateOffset(months=12))]
+        mm = mg.groupby("계약월")["거래금액_억"].agg(["size", "median", "min", "max"]).sort_index(ascending=False)
+        vmax = mm["size"].max() if len(mm) else 0
+        mrows = [(f"{m:%Y.%m}", vol_bar(r["size"], vmax), f"<b>{eok(r['median'])}</b>", eok(r["min"]), eok(r["max"]))
+                 for m, r in mm.iterrows()]
+        # 최근 거래(해제 제외, 직거래 포함)
+        rec = ga.sort_values(["계약일자", "거래금액"], ascending=False).head(20)
+        rrows = [(f"{r.계약일자:%Y.%m.%d}", f"{r.전용면적:.2f}㎡", f"{int(r.층)}층" if pd.notna(r.층) else "-",
+                  f"<b>{eok(r.거래금액_억)}</b>", e(str(r.거래유형 or "-"))) for r in rec.itertuples()]
+        # 같은 동네·같은 시군구 다른 단지
+        near = [x for x in sorted(by_dong[(v["sgg"], v["dong"])], key=lambda x: -info[x]["n"]) if x != k][:8]
+        if len(near) < 6:
+            near += [x for x in sorted(by_sgg[v["sgg"]], key=lambda x: -info[x]["n"]) if x != k and x not in near][:6 - len(near)]
+        nrows = [(cx_link(x, info[x]["nm"]), e(info[x]["dong"]), f"{info[x]['n']:,}건",
+                  f"{info[x]['main']}㎡ {eok(info[x]['last'])}") for x in near]
+        body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
+                f'<p class="why">{" ".join(lines)}</p></section>', f'<p class="stamp">{stamp}</p>',
+                subnav([("area", "면적별 시세"), ("month", "월별 추이"), ("deals", "최근 거래"),
+                        ("near", "주변 단지") if nrows else (None, None)]), site.ad(),
+                f"<h2 id='area'>면적별 시세</h2><p class='sub'>계약일 {last - pd.Timedelta(days=364):%Y.%m.%d}~"
+                f"{last:%Y.%m.%d} 최근 1년 거래(해제·직거래 제외)를 전용면적(소수점 반올림)별로 묶었습니다. "
+                "최고가는 2023년 12월 이후 수집 기간 안의 최고 거래가, 1년 변동은 최근 3개월과 1년 전 같은 3개월 "
+                "중위 거래가 비교(두 시점 각 2건 이상일 때)입니다.</p>"
+                + table(["전용", "1년 거래", "최근 거래", "3개월 중위", "1년 범위", "최고가", "1년 변동"], rows),
+                f"<h2 id='month'>전용 {v['main']}㎡ 월별 거래</h2><p class='sub'>가장 많이 거래된 면적의 최근 12개월 "
+                "계약월별 거래 수와 중위·최저·최고 거래가입니다(해제·직거래 제외). 최근 한 달은 신고기한(계약 후 30일) "
+                "전이라 늘어날 수 있습니다.</p>" + table(["계약월", "거래", "중위", "최저", "최고"], mrows),
+                f"<h2 id='deals'>최근 거래 {len(rrows)}건</h2><p class='sub'>계약일이 늦은 순서입니다. 해제된 거래는 "
+                "뺐고, 직거래는 거래유형에 표시했습니다.</p>" + table(["계약일", "전용", "층", "거래가", "거래유형"], rrows)]
+        if nrows:
+            body.append(f"<h2 id='near'>{e(v['dong'])} 주변 단지 실거래가</h2><p class='sub'>같은 동네(부족하면 같은 "
+                        f"시군구)에서 최근 1년 거래가 많은 단지입니다. <a href='../r/{v['sgg']}.html'>{e(v['sggnm'])} "
+                        "전체 시세 보기</a></p>" + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], nrows))
+        body.append(f'<p class="sig-note">국토교통부 실거래가 신고 자료를 그대로 집계한 참고 자료이며, 시세 예측이나 '
+                    f'투자 권유가 아닙니다. <a href="../about.html">기준 안내</a></p>')
+        body.append(site.coupang)
+        desc = (f"{v['nm']}({where}) 아파트 실거래가. 최근 1년 {len(gy):,}건 거래, 전용 {v['main']}㎡ 최근 "
+                f"{eok(ma['거래금액_억'].iloc[-1])}({ma['계약일자'].iloc[-1]:%Y.%m.%d})"
+                + (f", 3개월 중위 {eok(mq['거래금액_억'].median())}" if len(mq) >= 3 else "")
+                + ". 면적별 시세·월별 거래·최근 거래 내역.")
+        site.write(f"c/{k}.html", f"{v['nm']} 실거래가 ({v['sggnm']} {v['dong']}) | 실거래가 리포트", desc,
+                   "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
+                                   (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])
+    return {sg: [(x, info[x]["nm"], info[x]["dong"], info[x]["n"], info[x]["main"], info[x]["last"])
+                 for x in sorted(ks, key=lambda x: -info[x]["n"])] for sg, ks in by_sgg.items()}
+
+
+def cx_section(sgg_nm, items):
+    """시군구 페이지: 단지 페이지가 있는(최근 1년 거래가 많은) 단지 목록."""
+    if not items:
+        return ""
+    rows = [(cx_link(k, nm), e(dong), f"{n:,}건", f"{a}㎡ {eok(px)}") for k, nm, dong, n, a, px in items]
+    show = 15
+    rest = (f'<details class="as-table"><summary>나머지 {len(rows) - show}곳 보기</summary>'
+            + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], rows[show:]) + "</details>") if len(rows) > show else ""
+    return (f"<h2 id='cx'>{e(sgg_nm)} 단지별 실거래가</h2><p class='sub'>최근 1년 거래가 {CX_MIN}건 이상인 단지 "
+            f"{len(rows)}곳입니다. 누르면 면적별 시세·월별 거래·최근 거래 내역을 볼 수 있습니다.</p>"
+            + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], rows[:show]) + rest)
+
+
 def top10(g):
     return g.sort_values(["거래금액", "계약일자"], ascending=[False, False]).drop_duplicates("단지키").head(10)
 
 
 def rank_table(top):
-    rows = [(i + 1, e(r.단지명), f'<b>{eok(r.거래금액_억)}</b>', f"{r.전용면적:.0f}㎡",
+    rows = [(i + 1, cx_name(r.단지키, r.단지명), f'<b>{eok(r.거래금액_억)}</b>', f"{r.전용면적:.0f}㎡",
              f"{int(r.층)}층" if pd.notna(r.층) else "-", f"{r.계약일자:%m.%d}", e(r.법정동))
             for i, r in enumerate(top.itertuples())]
     return table(["순위", "단지", "거래가", "전용", "층", "계약일", "법정동"], rows, "rank")
@@ -981,6 +1114,8 @@ def main():
         if not (OUT_DIR / f"trades_{sido}.parquet").exists():
             continue
         recent, pc, last, q3, raw, t_all, t_px = load_sido(sido, ref)
+        cx_by_sgg = complex_pages(site, sido, SIDO_SHORT[sido], t_all, t_px, pc, last,
+                                  f"{ref:%Y년 %m월} 기준 · 갱신 {meta['생성'][:10]}")
         new = fresh.pick(raw, last)
         new = new[~new["해제"]]
         new_cnt = new.groupby("시군구코드").size().to_dict()
@@ -1026,6 +1161,9 @@ def main():
             dsec = dong_section(dong_g.get(code, dong_all.iloc[0:0]), rg["sggnm"], ref)
             body.append(dsec)
             nav.append(("dong", "동네별 시세") if dsec else (None, None))
+            csec = cx_section(rg["sggnm"], cx_by_sgg.get(code, []))
+            body.append(csec)
+            nav.append(("cx", "단지별 시세") if csec else (None, None))
             dm = ST.monthly(t_all[t_all["시군구코드"] == code], t_px[t_px["시군구코드"] == code], idx_g.get(code), last)
             sgg_month[code] = (short, rg["sggnm"], dm)
             mon = monthly_section(name, dm, last, gen)

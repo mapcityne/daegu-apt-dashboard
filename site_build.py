@@ -565,7 +565,7 @@ def monthly_section(name, d, last, gen, anchor="monthly"):
                      "가격지수 전월 대비", "가격지수 1년"], rows, "monthly") + "</details>")
 
 
-def fresh_rows(df, by_sgg, counts=None):
+def fresh_rows(df, by_sgg, counts=None, up="../"):
     df = df[~df["해제"]].sort_values(["거래금액", "계약일자"], ascending=[False, False])
     if by_sgg:
         df = df.drop_duplicates("시군구코드")
@@ -574,7 +574,7 @@ def fresh_rows(df, by_sgg, counts=None):
         first = f'<a href="{r.시군구코드}.html">{e(r.시군구)}</a>' if by_sgg == "link" else e(r.시군구)
         lead = [first] if by_sgg else [i + 1]
         tail = [f"{counts.get(r.시군구코드, 0):,}건"] if counts is not None else [e(r.법정동)]
-        rows.append((*lead, e(r.단지명), f"<b>{eok(r.거래금액_억)}</b>", f"{r.전용면적:.0f}㎡",
+        rows.append((*lead, cx_name(r.단지키, r.단지명, up), f"<b>{eok(r.거래금액_억)}</b>", f"{r.전용면적:.0f}㎡",
                      f"{int(r.층)}층" if pd.notna(r.층) else "-", f"{r.계약일자:%m.%d}",
                      "직거래" if r.거래유형 == "직거래" else "중개", *tail))
     return rows
@@ -805,7 +805,7 @@ def sido_size_section(q3, subs, short, last, min_n=5):
     def cell(m, n):
         return f"<b>{eok(m)}</b> <span class='muted'>{n:,}건</span>" if pd.notna(m) else "-"
     trs = [(f'<a href="{r["code"]}.html#size">{e(r["nm"])}</a>', cell(r["m84"], r["n84"]), cell(r["m59"], r["n59"]),
-            f"{e(r['top'].단지명)} {eok(r['top'].중위)}" if r["top"] is not None else "-") for r in rows]
+            f"{cx_name(r['top'].name, r['top'].단지명)} {eok(r['top'].중위)}" if r["top"] is not None else "-") for r in rows]
     return (f"<h2 id='size'>{e(short)} 시군구별 국민평형(84㎡)·59㎡ 시세</h2><p class='sub'>계약일 "
             f"{last - pd.Timedelta(days=89):%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래(해제·직거래 제외)의 면적대별 "
             f"중위 거래가입니다. 거래 {min_n}건 미만은 '-'로 두었고, 시군구를 누르면 단지별 순위를 볼 수 있습니다.</p>"
@@ -857,8 +857,8 @@ def cx_link(key, name, up="../"):
     return f'<a href="{up}c/{key}.html">{e(name)}</a>'
 
 
-def cx_name(key, name):
-    return cx_link(key, name) if key in CX_KEYS else e(name)
+def cx_name(key, name, up="../"):
+    return cx_link(key, name, up) if key in CX_KEYS else e(name)
 
 
 def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
@@ -994,7 +994,7 @@ def riser_table(sub, n=None):
     sub = sub.sort_values("1년전대비", ascending=False)
     if n:
         sub = sub.head(n)
-    rows = [(e(f"{r['단지명']} {r['면적타입']}㎡"), f'<b class="up">{r["1년전대비"]:+.1f}%</b>', eok(r["최근"]),
+    rows = [(cx_name(r["평형키"].split("#")[0], r["단지명"]) + f" {r['면적타입']}㎡", f'<b class="up">{r["1년전대비"]:+.1f}%</b>', eok(r["최근"]),
              eok(r["1년전"]), e(f"{r['시군구']} {r['법정동']}"),
              int(r["건축년도"]) if pd.notna(r["건축년도"]) else "-") for _, r in sub.iterrows()]
     return table(["단지", "변동", "최근", "1년 전", "지역", "준공"], rows)
@@ -1199,7 +1199,7 @@ def main():
                         + table(FRESH_HEAD_SGG, fresh_rows(new, "link", new_cnt)))
         if firsts:
             nav.append(("rank", "시군구별 1위"))
-            rows = [(f'<a href="{c}.html">{e(n)}</a>', e(t.단지명), f"<b>{eok(t.거래금액_억)}</b>",
+            rows = [(f'<a href="{c}.html">{e(n)}</a>', cx_name(t.단지키, t.단지명), f"<b>{eok(t.거래금액_억)}</b>",
                      f"{t.전용면적:.0f}㎡", f"{t.계약일자:%m.%d}", f"{k:,}건") for c, n, t, k in firsts]
             body.append("<h2 id='rank'>최근 한 달 시군구별 1위 거래</h2><p class='sub'>시군구 이름을 누르면 10위까지 볼 수 있습니다."
                         "</p>" + table(["시군구", "단지", "거래가", "전용", "계약일", "한 달 거래"], rows))
@@ -1419,7 +1419,7 @@ def build_today_page(site, fresh, by_sido, counts, gen, last):
             if len(new):
                 parts.append(f'<h2 id="s{c}"><a href="r/{c}.html">{SIDO_SHORT[c]}</a> 시군구별 최고 거래 '
                              f'<small class="muted">{len(new):,}건</small></h2>'
-                             + table(FRESH_HEAD_SGG, fresh_rows(new, True, cnt)))
+                             + table(FRESH_HEAD_SGG, fresh_rows(new, True, cnt, "")))
         title = f"오늘 공개된 아파트 실거래가 · 시군구별 최고 ({gen:%Y.%m.%d}) | 실거래가 리포트"
         desc = (f"{gen:%Y년 %-m월 %-d일} 새로 공개된 전국 아파트 매매 실거래 {total:,}건을 시도·시군구별 최고가로 "
                 "정리했습니다. 매일 새벽 국토교통부 실거래가 갱신분 기준.")
@@ -1434,7 +1434,7 @@ def build_today_page(site, fresh, by_sido, counts, gen, last):
             if rec is not None and len(rec):
                 rc = rec.groupby("시군구코드").size().to_dict()
                 parts.append(f'<h2 id="s{c}"><a href="r/{c}.html">{SIDO_SHORT[c]}</a> 시군구별 최고 거래</h2>'
-                             + table(FRESH_HEAD_SGG[:-1] + ["3일 거래"], fresh_rows(rec, True, rc)))
+                             + table(FRESH_HEAD_SGG[:-1] + ["3일 거래"], fresh_rows(rec, True, rc, "")))
         title = "최근 공개된 아파트 실거래가 · 시군구별 최고 | 실거래가 리포트"
         desc = "최근 계약된 전국 아파트 매매 실거래를 시도·시군구별 최고가로 정리했습니다. 매일 새벽 갱신."
     body = (f'<h1>오늘 공개된 아파트 실거래가</h1><p class="sub">아파트 매매는 계약 후 30일 안에 신고하고, '

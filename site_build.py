@@ -887,6 +887,12 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         by_sgg.setdefault(v["sgg"], []).append(k)
         by_dong.setdefault((v["sgg"], v["dong"]), []).append(k)
     q0 = last - pd.Timedelta(days=89)
+    # 시군구·동네 안에서의 시세 수준: 최근 3개월 전용 3.3㎡당 중위가(단지·법정동·시군구)
+    q = t_px[t_px["계약일자"] > q0]
+    py_cx = q.groupby("단지키").agg(sgg=("시군구코드", "first"), med=("평당가", "median"), n=("평당가", "size"))
+    py_dong = q.groupby(["시군구코드", "법정동"])["평당가"].agg(["median", "size"])
+    py_sgg = q.groupby("시군구코드")["평당가"].agg(["median", "size"])
+    py_rank = py_cx[py_cx["n"] >= CX_RANK_MIN]
     for k, v in info.items():
         g, ga = px_g[k], all_g[k]
         gy = g[g["계약일자"] > last - pd.Timedelta(days=365)]
@@ -934,15 +940,18 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
             near += [x for x in sorted(by_sgg[v["sgg"]], key=lambda x: -info[x]["n"]) if x != k and x not in near][:6 - len(near)]
         nrows = [(cx_link(x, info[x]["nm"]), e(info[x]["dong"]), f"{info[x]['n']:,}건",
                   f"{info[x]['main']}㎡ {eok(info[x]['last'])}") for x in near]
+        pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last)
         body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
                 f'<p class="why">{" ".join(lines)}</p></section>', f'<p class="stamp">{stamp}</p>',
-                subnav([("area", "면적별 시세"), ("month", "월별 추이"), ("deals", "최근 거래"),
+                subnav([("area", "면적별 시세"), ("pos", "동네·시군구 비교") if pos else (None, None),
+                        ("month", "월별 추이"), ("deals", "최근 거래"),
                         ("near", "주변 단지") if nrows else (None, None)]), site.ad(),
                 f"<h2 id='area'>면적별 시세</h2><p class='sub'>계약일 {last - pd.Timedelta(days=364):%Y.%m.%d}~"
                 f"{last:%Y.%m.%d} 최근 1년 거래(해제·직거래 제외)를 전용면적(소수점 반올림)별로 묶었습니다. "
                 "최고가는 2023년 12월 이후 수집 기간 안의 최고 거래가, 1년 변동은 최근 3개월과 1년 전 같은 3개월 "
                 "중위 거래가 비교(두 시점 각 2건 이상일 때)입니다.</p>"
                 + table(["전용", "1년 거래", "최근 거래", "3개월 중위", "1년 범위", "최고가", "1년 변동"], rows),
+                pos,
                 f"<h2 id='month'>전용 {v['main']}㎡ 월별 거래</h2><p class='sub'>가장 많이 거래된 면적의 최근 12개월 "
                 "계약월별 거래 수와 중위·최저·최고 거래가입니다(해제·직거래 제외). 최근 한 달은 신고기한(계약 후 30일) "
                 "전이라 늘어날 수 있습니다.</p>" + table(["계약월", "거래", "중위", "최저", "최고"], mrows),
@@ -964,6 +973,55 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                                    (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])
     return {sg: [(x, info[x]["nm"], info[x]["dong"], info[x]["n"], info[x]["main"], info[x]["last"])
                  for x in sorted(ks, key=lambda x: -info[x]["n"])] for sg, ks in by_sgg.items()}
+
+
+CX_RANK_MIN = 5  # 시군구 안 3.3㎡당 순위에 넣는 단지의 최근 3개월 최소 거래 수
+
+
+def cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last):
+    """단지 페이지: 최근 3개월 전용 3.3㎡당 중위가를 같은 법정동·시군구와 견주고, 시세가 비슷한 같은 시군구 단지를 잇는다.
+    최근 3개월 거래가 3건 미만이면 그리지 않는다."""
+    if k not in py_cx.index or py_cx.at[k, "n"] < 3:
+        return ""
+    me, n = py_cx.at[k, "med"], int(py_cx.at[k, "n"])
+    sg, dn, sgnm = v["sgg"], v["dong"], v["sggnm"]
+    won3 = lambda x: f"{x:,.0f}만원"  # noqa: E731
+    rows = [(f"<b>{e(v['nm'])}</b>", f"{n:,}건", f"<b>{won3(me)}</b>", "")]
+    cmp = []
+    if (sg, dn) in py_dong.index and py_dong.at[(sg, dn), "size"] >= 3:
+        d = py_dong.loc[(sg, dn)]
+        r = me / d["median"] * 100 - 100
+        rows.append((f"{e(dn)} 전체", f"{int(d['size']):,}건", won3(d["median"]), f'<span class="{sign_cls(pct(r))}">{pct(r)}</span>'))
+        cmp.append(f"{dn} 전체({won3(d['median'])})보다 {pct(abs(r), 0, False)} {'높고' if r >= 0 else '낮고'}")
+    if sg in py_sgg.index:
+        d = py_sgg.loc[sg]
+        r = me / d["median"] * 100 - 100
+        rows.append((f"{e(sgnm)} 전체", f"{int(d['size']):,}건", won3(d["median"]), f'<span class="{sign_cls(pct(r))}">{pct(r)}</span>'))
+        cmp.append(f"{sgnm} 전체({won3(d['median'])})보다 {pct(abs(r), 0, False)} {'높습니다' if r >= 0 else '낮습니다'}")
+    if not cmp:
+        return ""
+    if len(cmp) == 2:
+        txt = f"{v['nm']}의 최근 3개월 전용 3.3㎡당 중위 거래가는 {won3(me)}으로, {cmp[0]}, {cmp[1]}."
+    else:
+        txt = f"{v['nm']}의 최근 3개월 전용 3.3㎡당 중위 거래가는 {won3(me)}으로, {cmp[0]}."
+    peers = py_rank[py_rank["sgg"] == sg]
+    if n >= CX_RANK_MIN and len(peers) >= 5:
+        rk = int((peers["med"] > me).sum()) + 1
+        txt += f" {sgnm}에서 최근 3개월 거래가 {CX_RANK_MIN}건 이상인 단지 {len(peers)}곳 가운데 {rk}위입니다."
+    out = (f"<h2 id='pos'>{e(dn)}·{e(sgnm)}{josa(sgnm, '과', '와')} 비교</h2><p class='sub'>계약일 {q0:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래"
+           "(해제·직거래 제외)의 전용 3.3㎡당 중위 거래가입니다. 면적·층·연식이 다른 거래가 섞인 단순 비교이므로 "
+           "참고용으로만 보세요.</p>" + f"<p>{e(txt)}</p>"
+           + table(["구분", "3개월 거래", "3.3㎡당 중위", "차이"], rows))
+    # 시세가 비슷한 같은 시군구 단지(단지 페이지가 있는 곳, 주변 단지 표와 겹치지 않게)
+    cand = py_cx[(py_cx["sgg"] == sg) & (py_cx["n"] >= 3) & py_cx.index.isin(list(info))]
+    cand = cand.drop(index=[x for x in [k, *near] if x in cand.index])
+    if len(cand) >= 3:
+        cand = cand.assign(gap=(cand["med"] / me - 1).abs()).sort_values("gap").head(6)
+        srows = [(cx_link(x, info[x]["nm"]), e(info[x]["dong"]), won3(r.med),
+                  f"{info[x]['main']}㎡ {eok(info[x]['last'])}") for x, r in cand.iterrows()]
+        out += (f"<h3>3.3㎡당 시세가 비슷한 {e(sgnm)} 단지</h3>"
+                + table(["단지", "법정동", "3.3㎡당 중위", "대표면적 최근 거래"], srows))
+    return out
 
 
 def cx_section(sgg_nm, items):

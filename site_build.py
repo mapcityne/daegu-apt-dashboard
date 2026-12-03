@@ -645,7 +645,8 @@ class Site:
  onclick="kNav(this)"><span></span><span></span><span></span></button>
 <a class="logo" href="{home}">{MARK}<span>실거래가 리포트</span></a>
 <form class="search" role="search" onsubmit="return kGo(this)"><input name="q" list="k-regions" autocomplete="off"
- placeholder="지역 검색 (예: 대구 수성구)" aria-label="지역 검색"><button>검색</button></form>
+ placeholder="지역·단지명 검색" aria-label="지역·아파트 단지 검색"
+ onfocus="kCx()"><button>검색</button></form>
 </div></header>
 <div class="shell layout">{self.side(path, up)}<div class="scrim" onclick="kNav()"></div>
 <main class="content">{crumb}{body}</main></div>
@@ -851,6 +852,7 @@ CX_MIN = 50  # 최근 1년 거래(해제·직거래 제외)가 이만큼 넘는 
 
 
 CX_KEYS = set()  # 페이지가 만들어진 단지키 — 시군구 표의 단지명을 링크로 바꾸는 데 쓴다
+CX_SEARCH = []  # (1년 거래 수, "단지명 (시군구 동)", "c/<단지키>.html") — 검색창 단지 찾기(cx.js)용
 
 
 def cx_link(key, name, up="../"):
@@ -883,6 +885,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         info[k] = dict(nm=l0["단지명"], dong=l0["법정동"], sgg=l0["시군구코드"], sggnm=l0["시군구"], n=len(g),
                        main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max())
     by_sgg, by_dong = {}, {}
+    CX_SEARCH.extend((v["n"], f"{v['nm']} ({v['sggnm']} {v['dong']})", f"c/{k}.html") for k, v in info.items())
     for k, v in info.items():
         by_sgg.setdefault(v["sgg"], []).append(k)
         by_dong.setdefault((v["sgg"], v["dong"]), []).append(k)
@@ -1385,6 +1388,12 @@ def main():
     # 404는 임의의 깊은 경로에서 열릴 수 있어 상대 경로가 어긋난다. 첫 화면은 절대 주소로 건다.
     site.write("404.html", "페이지를 찾을 수 없습니다 | 실거래가 리포트", "", '<h1>페이지를 찾을 수 없습니다</h1>'
                f'<p><a href="{site.url("index.html")}">전국 첫 화면으로 가기</a></p>', index=False)
+    # 검색창 단지 찾기: 단지 이름 목록은 크므로 따로 두고 검색창을 누를 때만 불러온다
+    cxmap = {}
+    for _, lab, href in sorted(CX_SEARCH, key=lambda x: -x[0]):
+        cxmap.setdefault(lab, href)
+    (out / "cx.js").write_text("window.K_CX=" + json.dumps(cxmap, ensure_ascii=False, separators=(",", ":"))
+                               + ";kCxReady();\n", encoding="utf-8")
     site.finish()
     print(f"완료: {len(site.pages)}쪽 → {out}")
 
@@ -1510,9 +1519,18 @@ a.value=t;document.body.appendChild(a);a.select();try{document.execCommand('copy
 
 SEARCH_JS = """(function(){var d=document.getElementById('k-regions');if(!d)return;
 Object.keys(window.K_REGIONS).forEach(function(k){var o=document.createElement('option');o.value=k;d.appendChild(o);});})();
-function kGo(f){var q=(f.q.value||'').trim().replace(/\\s+/g,' ');var R=window.K_REGIONS||{};var hit=R[q];
-if(hit===undefined){var ks=Object.keys(R);for(var i=0;i<ks.length;i++){if(ks[i].replace(/ /g,'').indexOf(q.replace(/ /g,''))>=0){hit=R[ks[i]];break;}}}
-if(hit!==undefined){location.href=hit?(window.K_UP||'')+hit:(window.K_UP||'./');}else{f.q.value='';f.q.placeholder='찾는 지역이 없습니다';}return false;}"""
+var kCxWait=null;function kCx(cb){if(cb)kCxWait=cb;if(window.K_CX){kCxReady();return;}if(window.kCxLoading)return;window.kCxLoading=1;
+var s=document.createElement('script');s.src=(window.K_UP||'')+'cx.js';s.onerror=function(){var w=kCxWait;kCxWait=null;if(w)w();};document.head.appendChild(s);}
+function kCxReady(){var d=document.getElementById('k-regions');if(d&&!d.getAttribute('data-cx')){d.setAttribute('data-cx','1');
+Object.keys(window.K_CX).forEach(function(k){var o=document.createElement('option');o.value=k;d.appendChild(o);});}
+var w=kCxWait;kCxWait=null;if(w)w();}
+function kFind(R,q){var hit=R[q];if(hit!==undefined)return hit;var z=q.replace(/ /g,''),ks=Object.keys(R);
+for(var i=0;i<ks.length;i++){if(ks[i].replace(/ /g,'').indexOf(z)>=0)return R[ks[i]];}}
+function kGo(f){var q=(f.q.value||'').trim().replace(/\\s+/g,' ');if(!q)return false;var R=window.K_REGIONS||{},C=window.K_CX;
+var hit=R[q];if(hit===undefined&&C)hit=C[q];if(hit===undefined)hit=kFind(R,q);
+if(hit===undefined&&!C&&!kCxWait){kCx(function(){if(window.K_CX)kGo(f);else{f.q.value='';f.q.placeholder='찾는 지역·단지가 없습니다';}});return false;}
+if(hit===undefined&&C)hit=kFind(C,q);
+if(hit!==undefined){location.href=hit?(window.K_UP||'')+hit:(window.K_UP||'./');}else{f.q.value='';f.q.placeholder='찾는 지역·단지가 없습니다';}return false;}"""
 
 
 ABOUT = """<h1>기준 안내</h1>

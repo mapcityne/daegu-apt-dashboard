@@ -1041,6 +1041,36 @@ def cx_section(sgg_nm, items):
             + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], rows[:show]) + rest)
 
 
+def sgg_highs_section(h3, sgg_nm, sido_short, sido_sh, last, min_n=30, min_k=3, show=10):
+    """시군구 페이지: 최근 3개월 신고가 거래 건수·비중(시도와 비교)과 금액이 큰 신고가 거래.
+    h3 = mark_new_highs 결과 중 최근 3개월(해제·직거래 제외) 그 시군구 거래."""
+    n, h = len(h3), h3[h3["신고가"]]
+    k = len(h)
+    if n < min_n or k < min_k:
+        return ""
+    sh = k / n * 100
+    start = last - pd.Timedelta(days=89)
+    cmp = ""
+    if pd.notna(sido_sh):
+        gap = sh - sido_sh
+        cmp = (f" {e(sido_short)} 전체 비중 {sido_sh:.1f}%보다 {abs(gap):.1f}%p "
+               f"{'높습니다' if gap > 0 else '낮습니다'}." if abs(gap) >= 0.1 else f" {e(sido_short)} 전체 비중과 비슷합니다.")
+    by_cx = h.groupby("단지키").agg(단지명=("단지명", "first"), k=("신고가", "size")).sort_values("k", ascending=False)
+    most = ""
+    if len(by_cx) and by_cx.iloc[0].k >= 2:
+        most = f" 신고가가 가장 많이 나온 단지는 {cx_name(by_cx.index[0], by_cx.iloc[0].단지명)}({int(by_cx.iloc[0].k)}건)입니다."
+    big = h.sort_values(["거래금액", "계약일자"], ascending=[False, True]).head(show)
+    rows = [(i + 1, cx_name(r.단지키, r.단지명), f"{r.전용면적:.0f}㎡", f"{int(r.층)}층" if pd.notna(r.층) else "-",
+             f"<b>{eok(r.거래금액 / 1e4)}</b>", eok(r.직전최고가 / 1e4), f"+{eok((r.거래금액 - r.직전최고가) / 1e4)}",
+             f"{r.계약일자:%m.%d}", e(r.법정동)) for i, r in enumerate(big.itertuples())]
+    return (f"<h2 id='high'>{e(sgg_nm)} 최근 3개월 신고가 거래</h2><p class='sub'>계약일 {start:%Y.%m.%d}~{last:%Y.%m.%d} "
+            f"거래 {n:,}건 중 <b>{k:,}건({sh:.1f}%)</b>이 같은 단지·같은 면적의 이전 최고가를 넘었습니다.{cmp}{most} "
+            f"아래는 금액이 큰 순서 {len(big)}건입니다. <a href=\"../highs.html\">전국 신고가 보기</a></p>"
+            + table(["순위", "단지", "전용", "층", "거래가", "직전 최고", "차이", "계약일", "법정동"], rows, "rank")
+            + "<p class='sub'>신고가는 2023년 12월 이후 수집된 거래 안에서 판단하며(이전 날짜 거래 2건 이상일 때), "
+            "'역대 최고가'와 다를 수 있습니다.</p>")
+
+
 def top10(g):
     return g.sort_values(["거래금액", "계약일자"], ascending=[False, False]).drop_duplicates("단지키").head(10)
 
@@ -1196,6 +1226,11 @@ def main():
         high_all.append(nh.loc[nh["계약일자"] > last - pd.Timedelta(days=120),
                                ["시군구코드", "단지키", "단지명", "법정동", "전용면적", "층", "거래금액", "직전최고가",
                                 "신고가", "계약일자"]])
+        h3 = nh.loc[nh["계약일자"] > last - pd.Timedelta(days=90),
+                    ["시군구코드", "단지키", "단지명", "법정동", "전용면적", "층", "거래금액", "직전최고가", "신고가",
+                     "계약일자"]]
+        h3_sh = h3["신고가"].mean() * 100 if len(h3) >= 30 else np.nan
+        h3_g = dict(tuple(h3.groupby("시군구코드")))
         del nh
         s = row(sido)
         short = SIDO_SHORT[sido]
@@ -1230,6 +1265,9 @@ def main():
             sz = size_section(q3[q3["시군구코드"] == code], name, last)
             body.append(sz)
             nav.append(("size", "면적별 시세") if sz else (None, None))
+            hsec = sgg_highs_section(h3_g.get(code, h3.iloc[0:0]), rg["sggnm"], short, h3_sh, last)
+            body.append(hsec)
+            nav.append(("high", "신고가") if hsec else (None, None))
             dsec = dong_section(dong_g.get(code, dong_all.iloc[0:0]), rg["sggnm"], ref)
             body.append(dsec)
             nav.append(("dong", "동네별 시세") if dsec else (None, None))
@@ -1255,6 +1293,7 @@ def main():
             site.write(f"r/{code}.html", f"{name} 아파트 실거래가 순위와 시세 흐름 | 실거래가 리포트",
                        page_desc(name, ss, tp.iloc[0] if len(r_sgg) else None, len(r_sgg), ref,
                                  ("최근 한 달 실거래가 순위 10, " + ("84㎡·59㎡ 단지별 시세, " if sz else "")
+                                  + ("최근 3개월 신고가 거래, " if hsec else "")
                                   + ("동네별 시세, " if dsec else "")
                                   + "1년 전보다 많이 오른 아파트") if len(r_sgg)
                                  else "시장 브리핑과 같은 시도 다른 시군구 시세"),
@@ -1525,7 +1564,7 @@ def build_highs_page(site, d, sname, last, stamp, top_n=50, min_sgg=30):
     by_sh = g.sort_values(["sh", "k"], ascending=False).head(20)
 
     def sgg_rows(t):
-        return [(i + 1, f'<a href="r/{c}.html">{e(nm(c))}</a>', f"{int(r.n):,}건", f"<b>{int(r.k):,}건</b>",
+        return [(i + 1, f'<a href="r/{c}.html#high">{e(nm(c))}</a>', f"{int(r.n):,}건", f"<b>{int(r.k):,}건</b>",
                  f"{r.sh:.1f}%") for i, (c, r) in enumerate(t.iterrows())]
 
     # 금액이 큰 신고가 거래

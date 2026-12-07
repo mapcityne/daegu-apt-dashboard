@@ -680,7 +680,7 @@ class Site:
 
         main_links = [("index.html", "전국 시세"), ("news.html", "주요 뉴스"), ("today.html", "오늘 공개 거래"),
                       ("stats.html", "월간 통계"), ("size.html", "84㎡·59㎡ 순위"),
-                      ("highs.html", "신고가 거래")]
+                      ("highs.html", "신고가 거래"), ("unsold.html", "미분양 현황")]
         out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">',
                '<p class="side-h">시세 보기</p><ul class="tree">'
                + "".join(f"<li>{link(h, t)}</li>" for h, t in main_links) + "</ul>",
@@ -1355,6 +1355,8 @@ def main():
     build_size_page(site, pd.concat(size_all), sname, last_all, stamp)
     # ── 전국 신고가 거래 페이지
     build_highs_page(site, pd.concat(high_all), sname, last_all, stamp)
+    # ── 전국 미분양 현황 페이지(KOSIS)
+    build_unsold_page(site, sname, stamp)
     # ── 오늘 공개된 거래 페이지
     today_counts = {c: int(len(v[0])) for c, v in fresh_by_sido.items()}
     build_today_page(site, fresh, fresh_by_sido, today_counts, gen, last_all)
@@ -1386,7 +1388,7 @@ def main():
             f'<p class="lead">{ref:%Y년 %-m월} 기준, 같은 단지끼리 비교한 가격지수입니다. 최근 3개월 흐름은 '
             f'<b>{e(j)}</b>{"로" if j.endswith("류") else "으로"} 판정했습니다.</p>'
             '<p class="home-links"><a href="news.html">주요 뉴스</a><a href="today.html">오늘 공개된 거래</a><a href="stats.html">월간 통계</a>'
-            '<a href="size.html">전국 84㎡ 시세 순위</a><a href="highs.html">신고가 거래</a><a href="r/27.html">대구 실거래가 순위</a></p></section>',
+            '<a href="size.html">전국 84㎡ 시세 순위</a><a href="highs.html">신고가 거래</a><a href="unsold.html">미분양 현황</a><a href="r/27.html">대구 실거래가 순위</a></p></section>',
             '<section class="signal"><h2>지역별 기간 시세</h2><p class="sub">최근 2주일·1달·2달·3달 계약을 '
             '바로 앞 같은 길이 기간과 같은 단지·같은 면적끼리 비교했습니다.</p>'
             f"{period_charts(pres)}"
@@ -1604,6 +1606,124 @@ def build_highs_page(site, d, sname, last, stamp, top_n=50, min_sgg=30):
             f"{nm(by_k.index[0])}. 금액이 큰 신고가 거래 {len(big)}건과 직전 최고가.")
     site.write("highs.html", f"전국 아파트 신고가 거래 · 시도·시군구별 ({last:%Y.%m}) | 실거래가 리포트", desc, body,
                [("전국", "index.html"), ("신고가 거래", None)])
+
+
+def build_unsold_page(site, sname, stamp, top_n=30, chg_n=15):
+    """전국 미분양 주택 현황(KOSIS 시·군·구별 미분양현황, data 브랜치 ext_unsold.parquet).
+    구가 있는 시(수원·천안·창원 등)는 시 전체 값만 공개되므로 시 하나로 묶어 순위를 매긴다."""
+    f = OUT_DIR / "ext_unsold.parquet"
+    if not f.exists():
+        return
+    u = pd.read_parquet(f)
+    u["월"] = pd.to_datetime(u["월"])
+    m = u["월"].max()
+    pm, ym = m - pd.DateOffset(months=1), m - pd.DateOffset(months=12)
+    P = u.pivot_table(index="코드", columns="월", values="미분양", aggfunc="max")
+    if "00" not in P.index or pm not in P.columns or ym not in P.columns:
+        return
+    val = lambda c, mm: P.at[c, mm] if mm in P.columns and pd.notna(P.at[c, mm]) else np.nan  # noqa: E731
+
+    def chg(a, b):
+        if pd.isna(a) or pd.isna(b):
+            return "-"
+        dlt = a - b
+        cls = "up" if dlt > 0 else "down" if dlt < 0 else ""
+        pc = f" ({dlt / b * 100:+.0f}%)" if b >= 100 else ""  # 작은 기준값의 % 는 과장돼 보여 생략
+        return f'<span class="{cls}">{dlt:+,.0f}호{pc}</span>'
+
+    n0, n1, n12 = val("00", m), val("00", pm), val("00", ym)
+    s_peak = P.loc["00"].dropna()
+    peak_m, peak_v = s_peak.idxmax(), s_peak.max()
+
+    # 시도
+    srows = []
+    for c, short in SIDO_SHORT.items():
+        if c not in P.index or pd.isna(val(c, m)):
+            continue
+        srows.append(dict(c=c, short=short, v=val(c, m), p=val(c, pm), y=val(c, ym)))
+    srows.sort(key=lambda r: -r["v"])
+    vmax = max(r["v"] for r in srows) or 1
+    st = table(["시도", f"{m:%Y.%m}", "전월 대비", "1년 전 대비"], [
+        (f'<a href="r/{r["c"]}.html">{e(r["short"])}</a>', vol_bar(r["v"], vmax), chg(r["v"], r["p"]), chg(r["v"], r["y"]))
+        for r in srows])
+
+    # 시군구(구가 있는 시는 시 하나로)
+    sg = u[(u["코드"].str.len() == 5) & (u["월"] == m)]
+    units, seen = [], set()
+    for r in sg.sort_values("코드").itertuples():
+        if r.코드 in seen:
+            continue
+        sd = SIDO_SHORT.get(r.코드[:2], "")
+        if r.시단위:
+            kids = [c for c in sg[sg["시단위"] & (sg["코드"].str[:4] == r.코드[:4])]["코드"]]
+            seen.update(kids)
+            city = re.match(r"^(\S+?시)", sname.get(r.코드, "")) or None
+            cname = city.group(1) if city else sname.get(r.코드, r.코드)
+            gus = "·".join(f'<a href="r/{k}.html">{e(sname.get(k, k).split()[-1])}</a>' for k in kids)
+            label = f'{e(sd)} {e(cname)} <span class="muted">({gus})</span>'
+            plain = f"{sd} {cname}"
+        else:
+            seen.add(r.코드)
+            label = f'<a href="r/{r.코드}.html">{e(sd)} {e(sname.get(r.코드, r.코드))}</a>'
+            plain = f"{sd} {sname.get(r.코드, r.코드)}"
+        units.append(dict(c=r.코드, label=label, plain=plain, v=val(r.코드, m), p=val(r.코드, pm), y=val(r.코드, ym)))
+    U = pd.DataFrame(units)
+    U["d12"] = U["v"] - U["y"]
+    top = U.sort_values("v", ascending=False).head(top_n)
+    tmax = top["v"].max() or 1
+    rk = lambda t: [(i + 1, r.label, vol_bar(r.v, tmax), chg(r.v, r.p), chg(r.v, r.y))  # noqa: E731
+                    for i, r in enumerate(t.itertuples())]
+    inc = U[U["d12"] > 0].sort_values("d12", ascending=False).head(chg_n)
+    dec = U[U["d12"] < 0].sort_values("d12").head(chg_n)
+    zero = int((U["v"] == 0).sum())
+
+    # 전국 월별
+    nm_ = P.loc["00"].dropna()
+    md_ = pd.DataFrame({"v": nm_.values, "상태": ""}, index=nm_.index)
+    chart = month_chart(f"전국 미분양 주택 (호, {nm_.index[0]:%Y.%m}~{m:%Y.%m})", md_, "v", "bar",
+                        lambda x: f"{x:,.0f}호")
+    mrows = [(f"{mm:%Y.%m}", f"{v:,.0f}호", chg(v, nm_.get(mm - pd.DateOffset(months=1), np.nan)))
+             for mm, v in list(nm_.items())[::-1][:13]]
+
+    hi, t1 = srows[0], top.iloc[0]
+    lead = (f"국토교통부 집계 {m:%Y년 %-m월} 말 전국 미분양 주택은 <b>{n0:,.0f}호</b>로 전월보다 "
+            + (f"{abs(n0 - n1):,.0f}호 {'늘었습니다' if n0 > n1 else '줄었습니다'}" if n0 != n1 else "변동이 없었습니다")
+            + f"(1년 전 {n12:,.0f}호 대비 {(n0 - n12) / n12 * 100:+.0f}%). "
+            f"{nm_.index[0]:%Y년 %-m월} 이후 가장 많았던 달은 {peak_m:%Y년 %-m월}({peak_v:,.0f}호)입니다. "
+            f"시도별로는 {e(hi['short'])}{josa(hi['short'], '이', '가')} {hi['v']:,.0f}호로 가장 많고, 시군구(구가 있는 시는 시 전체)로는 "
+            f"{e(t1.plain)}{josa(t1.plain, '이', '가')} {t1.v:,.0f}호로 가장 많습니다. 미분양이 0호인 시군구는 {zero}곳입니다.")
+    if len(inc):
+        i1 = inc.iloc[0]
+        lead += f" 1년 새 가장 많이 늘어난 곳은 {e(i1.plain)}(+{i1.d12:,.0f}호)"
+        if len(dec):
+            d1 = dec.iloc[0]
+            lead += f", 가장 많이 줄어든 곳은 {e(d1.plain)}({d1.d12:,.0f}호)"
+        lead += "입니다."
+    body = (f'<h1>전국 미분양 주택 현황 ({m:%Y년 %-m월})</h1><p class="stamp">{stamp} · 미분양 {m:%Y.%m} 집계</p>'
+            + subnav([("sido", "시도별"), ("sgg", "시군구 순위"), ("chg", "1년 변화"), ("month", "전국 월별")])
+            + f'<p class="lead">{lead}</p>' + site.ad()
+            + f'<h2 id="sido">시도별 미분양</h2><p class="sub">{m:%Y년 %-m월} 말 미분양 주택 수가 많은 순서입니다. '
+            '시도를 누르면 그 지역 아파트 실거래가를 볼 수 있습니다.</p>' + st
+            + f'<h2 id="sgg">미분양이 많은 시군구 {len(top)}</h2><p class="sub">구가 있는 시(수원·천안·창원 등)는 '
+            '시 전체 값만 공개돼 시 하나로 묶었습니다.</p>'
+            + table(["순위", "시군구", f"{m:%Y.%m}", "전월 대비", "1년 전 대비"], rk(top), "rank")
+            + (f'<h2 id="chg">1년 새 미분양이 늘어난 시군구 {len(inc)}</h2><p class="sub">{ym:%Y.%m} → {m:%Y.%m} '
+               '늘어난 호수 순입니다.</p>' + table(["순위", "시군구", f"{m:%Y.%m}", "전월 대비", "1년 전 대비"], rk(inc), "rank")
+               if len(inc) else "")
+            + (f'<h2 id="chg-down">1년 새 미분양이 줄어든 시군구 {len(dec)}</h2><p class="sub">{ym:%Y.%m} → {m:%Y.%m} '
+               '줄어든 호수 순입니다.</p>' + table(["순위", "시군구", f"{m:%Y.%m}", "전월 대비", "1년 전 대비"], rk(dec), "rank")
+               if len(dec) else "")
+            + f'<h2 id="month">전국 미분양 월별 추이</h2>{chart}'
+            + '<details class="as-table"><summary>표로 보기 (최근 13개월)</summary>'
+            + table(["월", "전국 미분양", "전월 대비"], mrows) + "</details>"
+            + '<p class="sub">출처: 국토교통부 「시·군·구별 미분양현황」(KOSIS 국가통계포털). 매달 말 기준이며 보통 다음 달 말에 '
+            '공개됩니다. 구가 있는 시는 구별 값이 따로 없어 시 전체 값입니다. 실거래가 페이지의 아파트 거래와 집계 대상이 '
+            '다릅니다. <a href="about.html">기준 안내</a></p>' + site.coupang)
+    desc = (f"{m:%Y년 %-m월} 말 전국 미분양 주택 {n0:,.0f}호(전월 대비 {n0 - n1:+,.0f}호, 1년 전 대비 "
+            f"{(n0 - n12) / n12 * 100:+.0f}%). 시도 1위 {hi['short']} {hi['v']:,.0f}호, 시군구 1위 {t1.plain} {t1.v:,.0f}호. "
+            "시도·시군구별 순위와 1년 변화, 월별 추이.")
+    site.write("unsold.html", f"전국 미분양 주택 현황 · 시도·시군구별 ({m:%Y.%m}) | 실거래가 리포트", desc, body,
+               [("전국", "index.html"), ("미분양 현황", None)])
 
 
 def build_stats_page(site, nat_m, sido_month, sgg_month, m, last, gen, stamp):

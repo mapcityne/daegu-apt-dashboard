@@ -1071,6 +1071,78 @@ def sgg_highs_section(h3, sgg_nm, sido_short, sido_sh, last, min_n=30, min_k=3, 
             "'역대 최고가'와 다를 수 있습니다.</p>")
 
 
+def load_unsold():
+    """KOSIS 시·군·구별 미분양(data 브랜치 ext_unsold.parquet) → (코드×월 표, 시 전체 값인 구 코드 집합)."""
+    f = OUT_DIR / "ext_unsold.parquet"
+    if not f.exists():
+        return None
+    u = pd.read_parquet(f)
+    u["월"] = pd.to_datetime(u["월"])
+    P = u.pivot_table(index="코드", columns="월", values="미분양", aggfunc="max").sort_index(axis=1)
+    return P, set(u.loc[u["시단위"], "코드"])
+
+
+def sgg_unsold_section(code, sgg_nm, sido, sido_short, UN, sname):
+    """시군구 페이지: 그 지역 최신 미분양·전월/1년 전 대비·시도 안 순위·월별 그래프.
+    구가 있는 시의 구는 시 전체 값만 공개되므로 그렇게 밝힌다."""
+    if UN is None:
+        return ""
+    P, city = UN
+    if code not in P.index:
+        return ""
+    s = P.loc[code].dropna()
+    if len(s) < 13:
+        return ""
+    m, v = s.index[-1], s.iloc[-1]
+    pv, yv = s.get(m - pd.DateOffset(months=1)), s.get(m - pd.DateOffset(months=12))
+    is_city = code in city
+    cm = re.match(r"^(\S+?시)", sname.get(code, "")) if is_city else None
+    label = f"{cm.group(1)} 전체" if cm else sgg_nm
+    note = (f" {e(sgg_nm)}의 구별 미분양은 따로 공개되지 않아 {e(cm.group(1))} 전체 값입니다." if cm else "")
+    if s.max() == 0:
+        return (f"<h2 id='unsold'>{e(sgg_nm)} 미분양 주택</h2><p class='sub'>국토교통부 집계로 {s.index[0]:%Y년 %-m월}부터 "
+                f"{m:%Y년 %-m월}까지 {e(label)} 미분양 주택은 매달 <b>0호</b>였습니다.{note} "
+                '<a href="../unsold.html">전국 미분양 현황</a></p>')
+
+    def dl(a, b):
+        if b is None or pd.isna(b):
+            return ""
+        d = a - b
+        return "변동이 없었습니다" if d == 0 else f"{abs(d):,.0f}호 {'늘었습니다' if d > 0 else '줄었습니다'}"
+    lead = f"국토교통부 집계 {m:%Y년 %-m월} 말 {e(label)} 미분양 주택은 <b>{v:,.0f}호</b>"
+    w1 = dl(v, pv)
+    lead += (f"로 전월보다 {w1}" if w1 else "입니다") + "."
+    if yv is not None and pd.notna(yv):
+        lead += (f" 1년 전({yv:,.0f}호)보다 {abs(v - yv):,.0f}호 {'많습니다' if v > yv else '적습니다'}."
+                 if v != yv else " 1년 전과 같습니다.")
+    # 시도 안 순위(구가 있는 시는 시 하나로)
+    cur = P[m] if m in P.columns else pd.Series(dtype=float)
+    kids = [c for c in P.index if len(c) == 5 and c[:2] == sido and pd.notna(cur.get(c))]
+    units = {}
+    for c in kids:
+        units[c[:4] if c in city else c] = cur[c]
+    tot = cur.get(sido)
+    if v > 0 and len(units) >= 3:
+        rk = 1 + sum(1 for x in units.values() if x > v)
+        lead += f" {e(sido_short)} 시군구 {len(units)}곳(구가 있는 시는 하나로) 중 {rk}번째로 많고"
+        if tot and pd.notna(tot) and tot > 0:
+            sh = v / tot * 100
+            lead += f", {e(sido_short)} 전체 {tot:,.0f}호의 " + (f"{sh:.0f}%입니다." if sh >= 1 else "1% 미만입니다.")
+        else:
+            lead += "습니다."
+    pk_m, pk_v = s.idxmax(), s.max()
+    if pk_m != m:
+        lead += f" {s.index[0]:%Y년 %-m월} 이후 가장 많았던 달은 {pk_m:%Y년 %-m월}({pk_v:,.0f}호)입니다."
+    else:
+        lead += f" {s.index[0]:%Y년 %-m월} 이후 가장 많은 수준입니다."
+    md_ = pd.DataFrame({"v": s.values, "상태": ""}, index=s.index)
+    chart = month_chart(f"{label} 미분양 주택 (호, {s.index[0]:%Y.%m}~{m:%Y.%m})", md_, "v", "bar", lambda x: f"{x:,.0f}호")
+    return (f"<h2 id='unsold'>{e(sgg_nm)} 미분양 주택</h2><p class='sub'>{lead}{note} "
+            '<a href="../unsold.html">전국 미분양 현황</a></p>' + (f'<div class="charts">{chart}</div>' if chart else "")
+            + "<p class='sub'>출처: 국토교통부 「시·군·구별 미분양현황」(KOSIS). 매달 말 기준인 분양 주택 통계라 "
+            "위 실거래가(매매 신고)와 집계 대상이 다릅니다.</p>")
+
+
 def top10(g):
     return g.sort_values(["거래금액", "계약일자"], ascending=[False, False]).drop_duplicates("단지키").head(10)
 
@@ -1188,6 +1260,7 @@ def main():
     nbmap, regi = sgg_neighbors(), reg.set_index("sggcd")
     dong_all = pd.read_parquet(OUT_DIR / "dong.parquet")
     dong_g = {k: g for k, g in dong_all.groupby("시군구코드")}
+    UN = load_unsold()
     site = Site(out, a.base_url)
     site.tree = [(sd, SIDO_SHORT[sd], [(r.sggcd, r.sggnm) for r in reg[reg["sidocd"] == sd].sort_values("sggcd").itertuples()])
                  for sd in SIDO_SHORT if (OUT_DIR / f"trades_{sd}.parquet").exists()]
@@ -1279,6 +1352,9 @@ def main():
             mon = monthly_section(name, dm, last, gen)
             body.append(mon)
             nav.append(("monthly", "월별 통계") if mon else (None, None))
+            usec = sgg_unsold_section(code, rg["sggnm"], sido, short, UN, sname)
+            body.append(usec)
+            nav.append(("unsold", "미분양") if usec else (None, None))
             bs = band_section(p_sgg, name, True)
             body.append(bs)
             near = neighbor_section(code, rg["sggnm"], sido, nbmap.get(code, []), S, regi)
@@ -1295,7 +1371,7 @@ def main():
                                  ("최근 한 달 실거래가 순위 10, " + ("84㎡·59㎡ 단지별 시세, " if sz else "")
                                   + ("최근 3개월 신고가 거래, " if hsec else "")
                                   + ("동네별 시세, " if dsec else "")
-                                  + "1년 전보다 많이 오른 아파트") if len(r_sgg)
+                                  + "1년 전보다 많이 오른 아파트" + (", 미분양 추이" if usec else "")) if len(r_sgg)
                                  else "시장 브리핑과 같은 시도 다른 시군구 시세"),
                        "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"), (rg["sggnm"], None)])
         # ── 시도 페이지
@@ -1659,12 +1735,12 @@ def build_unsold_page(site, sname, stamp, top_n=30, chg_n=15):
             seen.update(kids)
             city = re.match(r"^(\S+?시)", sname.get(r.코드, "")) or None
             cname = city.group(1) if city else sname.get(r.코드, r.코드)
-            gus = "·".join(f'<a href="r/{k}.html">{e(sname.get(k, k).split()[-1])}</a>' for k in kids)
+            gus = "·".join(f'<a href="r/{k}.html#unsold">{e(sname.get(k, k).split()[-1])}</a>' for k in kids)
             label = f'{e(sd)} {e(cname)} <span class="muted">({gus})</span>'
             plain = f"{sd} {cname}"
         else:
             seen.add(r.코드)
-            label = f'<a href="r/{r.코드}.html">{e(sd)} {e(sname.get(r.코드, r.코드))}</a>'
+            label = f'<a href="r/{r.코드}.html#unsold">{e(sd)} {e(sname.get(r.코드, r.코드))}</a>'
             plain = f"{sd} {sname.get(r.코드, r.코드)}"
         units.append(dict(c=r.코드, label=label, plain=plain, v=val(r.코드, m), p=val(r.코드, pm), y=val(r.코드, ym)))
     U = pd.DataFrame(units)
@@ -1713,7 +1789,7 @@ def build_unsold_page(site, sname, stamp, top_n=30, chg_n=15):
             + (f'<h2 id="chg-down">1년 새 미분양이 줄어든 시군구 {len(dec)}</h2><p class="sub">{ym:%Y.%m} → {m:%Y.%m} '
                '줄어든 호수 순입니다.</p>' + table(["순위", "시군구", f"{m:%Y.%m}", "전월 대비", "1년 전 대비"], rk(dec), "rank")
                if len(dec) else "")
-            + f'<h2 id="month">전국 미분양 월별 추이</h2>{chart}'
+            + f'<h2 id="month">전국 미분양 월별 추이</h2><div class="charts">{chart}</div>'
             + '<details class="as-table"><summary>표로 보기 (최근 13개월)</summary>'
             + table(["월", "전국 미분양", "전월 대비"], mrows) + "</details>"
             + '<p class="sub">출처: 국토교통부 「시·군·구별 미분양현황」(KOSIS 국가통계포털). 매달 말 기준이며 보통 다음 달 말에 '

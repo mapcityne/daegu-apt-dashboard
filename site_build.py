@@ -1154,11 +1154,12 @@ def rank_table(top):
     return table(["순위", "단지", "거래가", "전용", "층", "계약일", "법정동"], rows, "rank")
 
 
-def riser_table(sub, n=None):
-    sub = sub.sort_values("1년전대비", ascending=False)
+def riser_table(sub, n=None, fall=False):
+    sub = sub.sort_values("1년전대비", ascending=fall)
     if n:
         sub = sub.head(n)
-    rows = [(cx_name(r["평형키"].split("#")[0], r["단지명"]) + f" {r['면적타입']}㎡", f'<b class="up">{r["1년전대비"]:+.1f}%</b>', eok(r["최근"]),
+    cls = "down" if fall else "up"
+    rows = [(cx_name(r["평형키"].split("#")[0], r["단지명"]) + f" {r['면적타입']}㎡", f'<b class="{cls}">{r["1년전대비"]:+.1f}%</b>', eok(r["최근"]),
              eok(r["1년전"]), e(f"{r['시군구']} {r['법정동']}"),
              int(r["건축년도"]) if pd.notna(r["건축년도"]) else "-") for _, r in sub.iterrows()]
     return table(["단지", "변동", "최근", "1년 전", "지역", "준공"], rows)
@@ -1188,6 +1189,30 @@ def band_section(pc, label, sgg_level):
             more = f" (상위 {n}곳)" if n and len(sub) > n else ""
             anchor = {"30% 이상": "b30", "20~30%": "b20", "10~20%": "b10"}[b]
             out.append(f'<h3 id="{anchor}">{b} 오른 곳{more}</h3>' + riser_table(sub, n))
+    return "".join(out)
+
+
+def change_mix_section(pc, label, min_n=5, min_fall=3, show=10):
+    """1년 전 대비 오른·내린 곳의 분포와 많이 내린 곳. 오른 곳만 보여 주던 데서 균형을 맞춘다."""
+    if len(pc) < min_n:
+        return ""
+    v = pc["1년전대비"]
+    n, up, dn = len(v), int((v >= 1).sum()), int((v <= -1).sum())
+    flat = n - up - dn
+    med = float(v.median())
+    lead = (f"{e(label)}에서 1년 전과 비교할 수 있는 단지·면적 {n:,}개 중 1% 넘게 오른 곳은 {up:,}개"
+            f"({up / n * 100:.0f}%), 1% 넘게 내린 곳은 {dn:,}개({dn / n * 100:.0f}%), 거의 그대로(±1% 안)인 곳은 "
+            f"{flat:,}개이고, 변동률 중위값은 {med:+.1f}%입니다.")
+    out = [f'<h2 id="fall">1년 전과 비교: 오른 곳·내린 곳</h2><p class="sub">{lead} 최근 3개월과 1년 전 같은 3개월의 '
+           "중위 거래가를 같은 단지·같은 면적끼리 비교했고, 두 시점 모두 거래가 2건 이상인 곳만 셉니다"
+           "(아래 시장 브리핑의 단지 단위 집계와 기준이 다릅니다).</p>"]
+    fall = pc[v <= -1]
+    if len(fall) >= min_fall:
+        w = fall.nsmallest(1, "1년전대비").iloc[0]
+        out.append(f'<h3>1년 전보다 내린 아파트{f" (하락 폭 상위 {show}곳)" if len(fall) > show else ""}</h3>'
+                   f'<p class="sub">가장 많이 내린 곳은 {e(w["단지명"])} {e(str(w["면적타입"]))}㎡로 '
+                   f'{eok(w["1년전"])} → {eok(w["최근"])}({w["1년전대비"]:+.1f}%)입니다. 거래 몇 건의 중위값이라 '
+                   "층·향 차이에 따라 크게 움직일 수 있습니다.</p>" + riser_table(fall, show, fall=True))
     return "".join(out)
 
 
@@ -1357,8 +1382,11 @@ def main():
             nav.append(("unsold", "미분양") if usec else (None, None))
             bs = band_section(p_sgg, name, True)
             body.append(bs)
+            fsec = change_mix_section(p_sgg, rg["sggnm"])
+            body.append(fsec)
             near = neighbor_section(code, rg["sggnm"], sido, nbmap.get(code, []), S, regi)
-            nav += [("rise", "많이 오른 곳") if bs else (None, None), ("brief", "시장 브리핑"),
+            nav += [("rise", "많이 오른 곳") if bs else (None, None), ("fall", "오른 곳·내린 곳") if fsec else (None, None),
+                    ("brief", "시장 브리핑"),
                     ("near", "인근 비교") if near else (None, None)]
             body[2] = subnav(nav)
             body.append(f"<h2 id='brief'>{e(rg['sggnm'])} 시장 브리핑</h2><div class='card brief'>"
@@ -1371,7 +1399,8 @@ def main():
                                  ("최근 한 달 실거래가 순위 10, " + ("84㎡·59㎡ 단지별 시세, " if sz else "")
                                   + ("최근 3개월 신고가 거래, " if hsec else "")
                                   + ("동네별 시세, " if dsec else "")
-                                  + "1년 전보다 많이 오른 아파트" + (", 미분양 추이" if usec else "")) if len(r_sgg)
+                                  + "1년 전보다 많이 오른 아파트" + ("·내린 아파트" if fsec else "")
+                                  + (", 미분양 추이" if usec else "")) if len(r_sgg)
                                  else "시장 브리핑과 같은 시도 다른 시군구 시세"),
                        "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"), (rg["sggnm"], None)])
         # ── 시도 페이지

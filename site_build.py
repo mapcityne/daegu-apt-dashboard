@@ -473,14 +473,16 @@ def month_chart(title, d, col, kind, fmt, note=""):
     W, H, L, R, T, B = 300, 170, 6, 6, 20, 30
     n = len(d)
     step = (W - L - R) / n
-    lo = 0.0 if kind == "bar" else float(v[ok].min())
+    lo = min(0.0, float(v[ok].min())) if kind == "bar" else float(v[ok].min())
     hi = float(v[ok].max())
     if kind == "line":
         pad = (hi - lo) * 0.25 or abs(hi) * 0.02 or 1
         lo, hi = lo - pad, hi + pad
-    else:
-        hi *= 1.18
+    else:  # 막대: 음수가 있으면 0 아래로도 그린다(순이동 등)
+        hi = max(hi, 0.0) * 1.18
+        lo *= 1.5
     y = lambda x: T + (1 - (x - lo) / ((hi - lo) or 1)) * (H - T - B)
+    y0 = y(0) if kind == "bar" else H - B
     cx = lambda i: L + step * (i + 0.5)
     prov = [bool(st) for st in d["상태"]]
     idx_ok = np.flatnonzero(ok.to_numpy())
@@ -491,7 +493,7 @@ def month_chart(title, d, col, kind, fmt, note=""):
         if all(abs(k - m) > 1 for m in marks):  # 붙어 있는 글자는 겹치므로 하나만
             marks.add(k)
     out = [f'<svg viewBox="0 0 {W} {H}" class="chart mchart" role="img" aria-label="{e(title)}">',
-           f'<line x1="{L}" x2="{W - R}" y1="{H - B}" y2="{H - B}" class="zero"/>']
+           f'<line x1="{L}" x2="{W - R}" y1="{y0:.1f}" y2="{y0:.1f}" class="zero"/>']
     pts, labels = [], []
     for i, (m, val) in enumerate(zip(d.index, v)):
         if i % 3 == (n - 1) % 3 or i == 0:
@@ -502,14 +504,17 @@ def month_chart(title, d, col, kind, fmt, note=""):
         tip = f"{m:%Y년 %-m월} {fmt(val)}" + (f" ({d['상태'].iloc[i]})" if prov[i] else "")
         if kind == "bar":
             bw = step * 0.68
-            out.append(f'<rect x="{cx(i) - bw / 2:.1f}" y="{y(val):.1f}" width="{bw:.1f}" '
-                       f'height="{max(H - B - y(val), 1):.1f}" class="{"p" if prov[i] else "b"}"><title>{e(tip)}</title></rect>')
+            neg = val < 0
+            out.append(f'<rect x="{cx(i) - bw / 2:.1f}" y="{(y0 if neg else y(val)):.1f}" width="{bw:.1f}" '
+                       f'height="{max(abs(y(val) - y0), 1):.1f}" class="{"p" if prov[i] else "b"}{" n" if neg else ""}">'
+                       f'<title>{e(tip)}</title></rect>')
         else:
             pts.append((cx(i), y(val), prov[i], tip))
         if i in marks:
             anc = "start" if i <= 1 else "end" if i >= n - 2 else "middle"
             tx = cx(i) - (step * 0.4 if anc == "start" else -step * 0.4 if anc == "end" else 0)
             below = kind == "line" and i == int(np.nanargmin(v.to_numpy()))  # 최저점 글자는 점 아래
+            below = below or (kind == "bar" and val < 0)  # 음수 막대 글자는 막대 아래
             ty = y(val) + 15 if below else y(val) - 6
             labels.append(f'<text x="{tx:.1f}" y="{ty:.1f}" class="vl" text-anchor="{anc}">{e(fmt(val))}</text>')
     if pts:
@@ -1192,6 +1197,76 @@ def sgg_unsold_section(code, sgg_nm, sido, sido_short, UN, sname):
             "위 실거래가(매매 신고)와 집계 대상이 다릅니다.</p>")
 
 
+def load_migration():
+    """KOSIS 시·군·구별 인구이동(data 브랜치 ext_migration.parquet) → (전입·전출·순이동 코드×월 표, 시 전체 값인 구 코드 집합)."""
+    f = OUT_DIR / "ext_migration.parquet"
+    if not f.exists():
+        return None
+    g = pd.read_parquet(f)
+    g["월"] = pd.to_datetime(g["월"])
+    P = {c: g.pivot_table(index="코드", columns="월", values=c, aggfunc="max").sort_index(axis=1)
+         for c in ("전입", "전출", "순이동")}
+    return P, set(g.loc[g["시단위"], "코드"])
+
+
+def sgg_migration_section(code, sgg_nm, sido, sido_short, MG, sname):
+    """시군구 페이지: 최근 12개월 전입·전출·순이동, 전년 같은 기간 대비, 시도 안 순위, 월별 순이동 그래프.
+    구가 있는 시의 구는 시 전체 값만 있으므로 그렇게 밝힌다."""
+    if MG is None:
+        return ""
+    P, city = MG
+    if code not in P["순이동"].index:
+        return ""
+    net = P["순이동"].loc[code].dropna()
+    if len(net) < 24:
+        return ""
+    m = net.index[-1]
+    w = net.index[net.index > m - pd.DateOffset(months=12)]
+    pw = net.index[(net.index <= m - pd.DateOffset(months=12)) & (net.index > m - pd.DateOffset(months=24))]
+    if len(w) < 12:
+        return ""
+    ins, outs = P["전입"].loc[code, w].sum(), P["전출"].loc[code, w].sum()
+    nv = net[w].sum()
+    is_city = code in city
+    cm = re.match(r"^(\S+?시)", sname.get(code, "")) if is_city else None
+    label = f"{cm.group(1)} 전체" if cm else sgg_nm
+    note = (f" {e(sgg_nm)}의 구별 값이 따로 없어 {e(cm.group(1))} 전체 값입니다." if cm else "")
+    span = f"{w[0]:%Y.%m}~{m:%Y.%m}"
+
+    def nw(x):
+        return (f"<b>{x:,.0f}명 순유입</b>(전입이 더 많음)" if x > 0 else f"<b>{-x:,.0f}명 순유출</b>(전출이 더 많음)"
+                if x < 0 else "<b>순이동 0명</b>")
+    lead = (f"국가데이터처 국내인구이동통계로 최근 12개월({span}) {e(label)}에는 {ins:,.0f}명이 전입하고 "
+            f"{outs:,.0f}명이 전출해 {nw(nv)}입니다.")
+    if len(pw) == 12:
+        pv = net[pw].sum()
+        if pv == nv:
+            lead += " 그 전 12개월과 같습니다."
+        else:
+            lead += (f" 그 전 12개월({pw[0]:%Y.%m}~{pw[-1]:%Y.%m})은 "
+                     + (f"{pv:,.0f}명 순유입" if pv > 0 else f"{-pv:,.0f}명 순유출" if pv < 0 else "순이동 0명")
+                     + "이었습니다.")
+    # 시도 안 순위(구가 있는 시는 시 하나로)
+    cur = P["순이동"][w].sum(axis=1, min_count=12)
+    units = {}
+    for c in cur.index:
+        if len(c) == 5 and c[:2] == sido and pd.notna(cur[c]):
+            units[c[:4] if c in city else c] = cur[c]
+    if len(units) >= 3:
+        rk = 1 + sum(1 for x in units.values() if x > nv)
+        lead += (f" 같은 기간 {e(sido_short)} 시군구 {len(units)}곳(구가 있는 시는 하나로) 가운데 순이동(전입−전출) "
+                 f"기준 {rk}위입니다.")
+    pos = int((net[w] > 0).sum())
+    lead += f" 12개월 중 순유입인 달은 {pos}개월입니다."
+    md_ = pd.DataFrame({"v": net.values, "상태": ""}, index=net.index)
+    chart = month_chart(f"{label} 월별 인구 순이동 (명, {net.index[0]:%Y.%m}~{m:%Y.%m})", md_, "v", "bar",
+                        lambda x: f"{x:+,.0f}명", "0 위는 순유입, 아래는 순유출")
+    return (f"<h2 id='move'>{e(sgg_nm)} 인구 이동(전입·전출)</h2><p class='sub'>{lead}{note}</p>"
+            + (f'<div class="charts">{chart}</div>' if chart else "")
+            + "<p class='sub'>출처: 국가데이터처 「국내인구이동통계」(KOSIS). 순이동은 전입에서 전출을 뺀 값이며, "
+            "주민등록 전입 신고 기준이라 아파트 거래와 직접 대응하지는 않습니다.</p>")
+
+
 def top10(g):
     return g.sort_values(["거래금액", "계약일자"], ascending=[False, False]).drop_duplicates("단지키").head(10)
 
@@ -1335,6 +1410,7 @@ def main():
     dong_all = pd.read_parquet(OUT_DIR / "dong.parquet")
     dong_g = {k: g for k, g in dong_all.groupby("시군구코드")}
     UN = load_unsold()
+    MG = load_migration()
     site = Site(out, a.base_url)
     site.tree = [(sd, SIDO_SHORT[sd], [(r.sggcd, r.sggnm) for r in reg[reg["sidocd"] == sd].sort_values("sggcd").itertuples()])
                  for sd in SIDO_SHORT if (OUT_DIR / f"trades_{sd}.parquet").exists()]
@@ -1429,6 +1505,9 @@ def main():
             usec = sgg_unsold_section(code, rg["sggnm"], sido, short, UN, sname)
             body.append(usec)
             nav.append(("unsold", "미분양") if usec else (None, None))
+            msec = sgg_migration_section(code, rg["sggnm"], sido, short, MG, sname)
+            body.append(msec)
+            nav.append(("move", "인구 이동") if msec else (None, None))
             bs = band_section(p_sgg, name, True)
             body.append(bs)
             fsec = change_mix_section(p_sgg, rg["sggnm"])
@@ -1449,7 +1528,7 @@ def main():
                                   + ("최근 3개월 신고가 거래, " if hsec else "")
                                   + ("동네별 시세, " if dsec else "")
                                   + "1년 전보다 많이 오른 아파트" + ("·내린 아파트" if fsec else "")
-                                  + (", 미분양 추이" if usec else "")) if len(r_sgg)
+                                  + (", 미분양 추이" if usec else "") + (", 인구 전입·전출" if msec else "")) if len(r_sgg)
                                  else "시장 브리핑과 같은 시도 다른 시군구 시세"),
                        "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"), (rg["sggnm"], None)])
         # ── 시도 페이지

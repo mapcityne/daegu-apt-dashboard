@@ -850,6 +850,10 @@ def dong_section(dg, sgg_nm, ref, show=12):
 
 # ───────────────────────── 단지 페이지 ─────────────────────────
 CX_MIN = 50  # 최근 1년 거래(해제·직거래 제외)가 이만큼 넘는 단지만 페이지를 만든다(거래가 적은 빈 페이지 방지)
+# 단지 페이지를 처음 연 날. 이날 이후 한 번이라도 '최근 1년 거래 CX_MIN건 이상'이었던 단지는 페이지를 계속 둔다.
+# 매일 그날 기준으로만 고르면 기준 밑으로 내려간 단지의 페이지가 사라져 검색엔진이 본 주소가 404가 된다.
+# 기록 파일 없이 거래 자료만으로 다시 계산하므로 빌드가 바뀌어도 결과가 같다(수집 기간 36개월 안에서).
+CX_SINCE = pd.Timestamp("2026-11-30")
 
 
 CX_KEYS = set()  # 페이지가 만들어진 단지키 — 시군구 표의 단지명을 링크로 바꾸는 데 쓴다
@@ -864,12 +868,57 @@ def cx_name(key, name, up="../"):
     return cx_link(key, name, up) if key in CX_KEYS else e(name)
 
 
+def cx_peak_ok(dates, since, last, n_min=CX_MIN, days=365):
+    """정렬된 계약일(datetime64) 배열로, since~last 사이 어느 날을 끝으로 잡든 그 앞 days일(끝날 포함) 거래가
+    n_min건 이상이었던 적이 있는지. 창 안 거래 수는 거래가 있는 날이나 since에서만 최대가 되므로 그 날들만 본다."""
+    if len(dates) < n_min:
+        return False
+    since, last = np.datetime64(since, "ns"), np.datetime64(last, "ns")
+    ends = dates[(dates >= since) & (dates <= last)]
+    if since <= last:
+        ends = np.append(ends, since)
+    if not len(ends):
+        return False
+    starts = ends - np.timedelta64(days, "D")
+    cnt = np.searchsorted(dates, ends, side="right") - np.searchsorted(dates, starts, side="right")
+    return bool(cnt.max() >= n_min)
+
+
+def cx_keys(t_px, last):
+    """단지 페이지를 둘 단지키: CX_SINCE 이후 한 번이라도 최근 1년 거래가 CX_MIN건 이상이었던 단지."""
+    d = t_px.loc[t_px["계약일자"] > CX_SINCE - pd.Timedelta(days=365), ["단지키", "계약일자"]]
+    cnt = d.groupby("단지키").size()
+    d = d[d["단지키"].isin(cnt[cnt >= CX_MIN].index)].sort_values(["단지키", "계약일자"])
+    return [k for k, g in d.groupby("단지키")["계약일자"]
+            if cx_peak_ok(g.to_numpy(dtype="datetime64[ns]"), CX_SINCE, last)]
+
+
+def cx_moved(site, keys, t_px):
+    """페이지를 두던 단지가 최근 1년 거래가 하나도 없으면 빈 페이지 대신 시군구 페이지로 보내는 안내 파일을 둔다.
+    noindex·사이트맵 제외라 검색엔진은 시군구 페이지로 옮겨 간 것으로 본다(404 방지)."""
+    if not len(keys):
+        return
+    sgg = t_px[t_px["단지키"].isin(keys)].sort_values("계약일자").groupby("단지키").last()
+    for k, r in sgg.iterrows():
+        to = site.url(f"r/{r['시군구코드']}.html")
+        f = site.out / f"c/{k}.html"
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"""<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><title>{e(r['단지명'])} 실거래가 | 실거래가 리포트</title>
+<meta name="robots" content="noindex"><link rel="canonical" href="{to}">
+<meta http-equiv="refresh" content="0; url=../r/{r['시군구코드']}.html"></head>
+<body><p>{e(r['단지명'])}{josa(r['단지명'], '은', '는')} 최근 1년 거래가 없어 <a href="../r/{r['시군구코드']}.html">{e(r['시군구'])} 시세 페이지</a>로 옮겼습니다.</p>
+</body></html>""", encoding="utf-8")
+
+
 def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
     """거래가 많은 단지마다 면적별 시세·월별 추이·최근 거래를 담은 페이지(c/<단지키>.html).
     반환: {시군구코드: [(단지키, 단지명, 법정동, 1년 거래 수, 대표면적, 최근 대표면적 거래가)]} — 시군구 페이지의 링크용."""
     y1 = t_px[t_px["계약일자"] > last - pd.Timedelta(days=365)]
-    cnt = y1.groupby("단지키").size()
-    keys = cnt[cnt >= CX_MIN].index
+    keep = cx_keys(t_px, last)
+    alive = set(y1["단지키"].unique())
+    keys = pd.Index([k for k in keep if k in alive])
+    cx_moved(site, [k for k in keep if k not in alive], t_px)
     if not len(keys):
         return {}
     y1 = y1[y1["단지키"].isin(keys)]
@@ -1036,8 +1085,8 @@ def cx_section(sgg_nm, items):
     show = 15
     rest = (f'<details class="as-table"><summary>나머지 {len(rows) - show}곳 보기</summary>'
             + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], rows[show:]) + "</details>") if len(rows) > show else ""
-    return (f"<h2 id='cx'>{e(sgg_nm)} 단지별 실거래가</h2><p class='sub'>최근 1년 거래가 {CX_MIN}건 이상인 단지 "
-            f"{len(rows)}곳입니다. 누르면 면적별 시세·월별 거래·최근 거래 내역을 볼 수 있습니다.</p>"
+    return (f"<h2 id='cx'>{e(sgg_nm)} 단지별 실거래가</h2><p class='sub'>최근 1년 거래가 많은 단지 "
+            f"{len(rows)}곳입니다(1년 거래 {CX_MIN}건 이상이었던 단지). 누르면 면적별 시세·월별 거래·최근 거래 내역을 볼 수 있습니다.</p>"
             + table(["단지", "법정동", "1년 거래", "대표면적 최근 거래"], rows[:show]) + rest)
 
 

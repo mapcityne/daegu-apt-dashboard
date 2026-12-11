@@ -314,7 +314,7 @@ table.monthly td { white-space: nowrap; }
 .mcharts { grid-template-columns: repeat(3, 1fr); margin-bottom: .2rem; }
 @media (max-width: 1100px) { .mcharts { grid-template-columns: 1fr 1fr; } }
 @media (max-width: 700px) { .mcharts { grid-template-columns: 1fr; } }
-.mchart .b { fill: var(--navy); } .mchart .p { fill: #A9B4C6; }
+.mchart .b { fill: var(--navy); } .mchart .p { fill: #A9B4C6; } .mchart rect.n { fill: #4F7A94; }
 .mchart .ln { fill: none; stroke: var(--navy); stroke-width: 2; } .mchart .ln.p { stroke: #A9B4C6; stroke-dasharray: 4 3; fill: none; }
 .mchart circle.b { fill: var(--navy); } .mchart circle.p { fill: #A9B4C6; }
 .mchart .xl { font-size: 10.5px; fill: var(--muted); }

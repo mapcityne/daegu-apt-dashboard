@@ -1267,6 +1267,60 @@ def sgg_migration_section(code, sgg_nm, sido, sido_short, MG, sname):
             "주민등록 전입 신고 기준이라 아파트 거래와 직접 대응하지는 않습니다.</p>")
 
 
+def load_completion():
+    """KOSIS 시도별 아파트 준공 실적(data 브랜치 ext_completion.parquet) → 코드×월 표('00'은 전국)."""
+    f = OUT_DIR / "ext_completion.parquet"
+    if not f.exists():
+        return None
+    c = pd.read_parquet(f)
+    c["월"] = pd.to_datetime(c["월"])
+    return c.pivot_table(index="코드", columns="월", values="아파트준공", aggfunc="max").sort_index(axis=1)
+
+
+def sido_completion_section(sido, short, CP):
+    """시도 페이지: 최근 12개월 아파트 준공 호수, 그 전 12개월 대비, 전국 비중·시도 순위, 월별 그래프."""
+    if CP is None or sido not in CP.index or "00" not in CP.index:
+        return ""
+    s = CP.loc[sido]
+    m = CP.columns[-1]
+    w = CP.columns[CP.columns > m - pd.DateOffset(months=12)]
+    pw = CP.columns[(CP.columns <= m - pd.DateOffset(months=12)) & (CP.columns > m - pd.DateOffset(months=24))]
+    if len(w) < 12 or s[w].notna().sum() < 12:
+        return ""
+    v = s[w].sum()
+    span = f"{w[0]:%Y.%m}~{m:%Y.%m}"
+    lead = f"국토교통부 주택건설 준공 실적으로 최근 12개월({span}) {e(short)}에서 준공된 아파트는 <b>{v:,.0f}호</b>입니다."
+    if len(pw) == 12 and s[pw].notna().sum() == 12:
+        pv = s[pw].sum()
+        if pv == v:
+            lead += " 그 전 12개월과 같습니다."
+        elif pv > 0:
+            lead += (f" 그 전 12개월({pw[0]:%Y.%m}~{pw[-1]:%Y.%m}) {pv:,.0f}호보다 {abs(v - pv):,.0f}호"
+                     f"({abs(v / pv - 1) * 100:.0f}%) {'많습니다' if v > pv else '적습니다'}.")
+        else:
+            lead += f" 그 전 12개월({pw[0]:%Y.%m}~{pw[-1]:%Y.%m})은 0호였습니다."
+    nat = CP.loc["00", w].sum()
+    tot12 = CP.loc[[c for c in CP.index if c != "00"], w].sum(axis=1, min_count=12).dropna()
+    if v > 0 and nat > 0:
+        sh = v / nat * 100
+        rk = 1 + int((tot12 > v).sum())
+        lead += (f" 같은 기간 전국 {nat:,.0f}호의 " + (f"{sh:.1f}%" if sh >= 0.1 else "0.1% 미만")
+                 + f"로, {len(tot12)}개 시도 중 {rk}번째로 많습니다.")
+    if v > 0:
+        zero = int((s[w] == 0).sum())
+        pk = s[w].idxmax()
+        lead += (f" 가장 많았던 달은 {pk:%Y년 %-m월}({s[pk]:,.0f}호)이고, "
+                 + (f"준공이 없었던 달은 {zero}개월입니다." if zero else "12개월 모두 준공이 있었습니다."))
+    ss = s.dropna()
+    md_ = pd.DataFrame({"v": ss.values, "상태": ""}, index=ss.index)
+    chart = month_chart(f"{short} 월별 아파트 준공 (호, {ss.index[0]:%Y.%m}~{m:%Y.%m})", md_, "v", "bar",
+                        lambda x: f"{x:,.0f}호") if ss.max() > 0 else ""
+    return (f"<h2 id='supply'>{e(short)} 아파트 준공 실적</h2><p class='sub'>{lead} "
+            '<a href="../unsold.html">전국 미분양 현황</a></p>' + (f'<div class="charts">{chart}</div>' if chart else "")
+            + "<p class='sub'>출처: 국토교통부 「주택건설실적통계(준공)」(KOSIS). 사용승인(준공) 기준 호수로, 실제 입주 시기와는 "
+            "다를 수 있고 공공·민간 분양과 임대가 모두 포함됩니다.</p>")
+
+
 def top10(g):
     return g.sort_values(["거래금액", "계약일자"], ascending=[False, False]).drop_duplicates("단지키").head(10)
 
@@ -1411,6 +1465,7 @@ def main():
     dong_g = {k: g for k, g in dong_all.groupby("시군구코드")}
     UN = load_unsold()
     MG = load_migration()
+    CP = load_completion()
     site = Site(out, a.base_url)
     site.tree = [(sd, SIDO_SHORT[sd], [(r.sggcd, r.sggnm) for r in reg[reg["sidocd"] == sd].sort_values("sggcd").itertuples()])
                  for sd in SIDO_SHORT if (OUT_DIR / f"trades_{sd}.parquet").exists()]
@@ -1559,19 +1614,22 @@ def main():
         body.append(mon)
         if mon:
             nav.append(("monthly", "월별 통계"))
-        nav += [("flow", "시군구별 흐름"), ("rise" if len(pc) else None, "많이 오른 곳"), ("brief", "시장 브리핑")]
+        csec = sido_completion_section(sido, short, CP)
+        nav += [("flow", "시군구별 흐름"), ("rise" if len(pc) else None, "많이 오른 곳"),
+                ("supply" if csec else None, "준공 실적"), ("brief", "시장 브리핑")]
         body[2] = subnav(nav)
         body.append("<h2 id='flow'>시군구별 가격 흐름</h2><p class='sub'>같은 단지끼리 비교한 가격지수입니다. 최근 3개월 "
                     "상승 폭이 큰 순서이고, 누르면 그 지역 순위와 브리핑을 볼 수 있습니다.</p><div class='rgrid'>"
                     + "".join(region_card(f"{r['코드']}.html", r["nm"], B.row_dict(r)) for _, r in sg.iterrows())
                     + "</div>")
         body.append(band_section(pc, short, False) if len(pc) else '')
+        body.append(csec)
         body.append(f"<h2 id='brief'>{e(short)} 시장 브리핑</h2><div class='card brief'>" + briefing_html(s, nat, "시군구", None)
                     + "</div>")
         body.append(site.coupang)
         site.write(f"r/{sido}.html", f"{short} 아파트 실거래가 순위와 시군구별 시세 | 실거래가 리포트",
                    page_desc(short, s, firsts[0][2] if firsts else None, len(recent), ref,
-                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트", firsts[0][1] if firsts else ""),
+                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트" + (", 아파트 준공 실적" if csec else ""), firsts[0][1] if firsts else ""),
                    "".join(body), [("전국", "index.html"), (short, None)])
         sido_rows.append((sido, short, s))
         print(f"{short}: 시군구 {len(subs)}쪽", flush=True)

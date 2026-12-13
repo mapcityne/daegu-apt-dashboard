@@ -663,7 +663,7 @@ class Site:
 <p>통계 분석에 AI를 활용했습니다. 이 사이트는 참고 자료이며 투자 판단의 근거로 정확성을 보증하지 않습니다.</p>
 <p class="links sido">{"".join(f'<a href="{up}r/{c}.html">{n}</a>' for c, n in SIDO_SHORT.items())}</p>
 <p class="links"><a href="{up}about.html">기준 안내</a><a href="{up}privacy.html">개인정보처리방침</a>
-<a href="{REPO_URL}/issues">문의</a></p>
+<a href="{up}about.html#contact">문의</a></p>
 </div></footer>
 <datalist id="k-regions"></datalist><script>window.K_UP="{up}"</script><script src="{up}regions.js" defer></script>{COPY_JS}
 </body></html>"""
@@ -2210,6 +2210,8 @@ ABOUT = """<h1>기준 안내</h1>
 <h2>무엇을 보여 주나요</h2>
 <p>국토교통부가 공개하는 아파트 매매 실거래가 신고 자료를 매일 받아, 전국 시도·시군구마다 아파트값이 오르는지
 내리는지와 그 이유를 정리합니다. 개인이 운영하는 비영리 성격의 참고용 사이트입니다.</p>
+<h2>누가 운영하나요</h2>
+<p>대구에 사는 개인이 직접 만들고 운영하는 사이트입니다. 아파트 시세를 볼 때 평균 가격만으로는 어떤 단지가 거래됐는지에 따라 숫자가 흔들리는 점이 답답해서, 같은 단지·같은 면적끼리 비교하는 지표를 직접 계산해 공개하고 있습니다. 숫자의 계산 기준과 한계는 이 페이지에 모두 적어 두었고, 원본 데이터 출처도 함께 밝힙니다.</p>
 <h2>상승·보합·하락 판정</h2>
 <ul><li>같은 단지·같은 전용면적 거래끼리만 비교한 <b>동일단지 가격지수</b>를 씁니다. 비싼 단지가 많이 팔린 달에
 평균이 오르는 착시를 걷어 내기 위해서입니다.</li>
@@ -2234,7 +2236,9 @@ ABOUT = """<h1>기준 안내</h1>
 <h2>데이터 출처</h2>
 <ul><li>실거래가: 국토교통부 아파트 매매 실거래가 상세 자료(공공데이터포털)</li>
 <li>미분양·아파트 준공: 국토교통부, 인구 이동: 국가데이터처 (KOSIS 공유서비스)</li>
-<li>행정구역 경계: 통계청 SGIS, vuski/admdongkor 가공 (CC BY 4.0)</li></ul>"""
+<li>행정구역 경계: 통계청 SGIS, vuski/admdongkor 가공 (CC BY 4.0)</li></ul>
+<h2 id="contact">문의</h2>
+<p>데이터 오류 제보, 계산 기준에 대한 질문, 제안은 이메일 <a href="mailto:jinkypia@gmail.com">jinkypia@gmail.com</a>으로 보내 주세요. GitHub를 쓰시는 분은 <a href="https://github.com/mapcityne/daegu-apt-dashboard/issues">GitHub 이슈</a>로 남겨 주셔도 됩니다.</p>"""
 
 GA_NOTE = """<h2>방문 통계</h2>
 <ul><li>사이트 개선을 위해 Google 애널리틱스로 방문 수, 본 페이지, 유입 경로, 기기 종류 같은 통계를 수집합니다.
@@ -2256,7 +2260,7 @@ PRIVACY = """<h1>개인정보처리방침</h1>
 <h2>접속 기록</h2>
 <p>사이트는 GitHub Pages에서 제공되며, 호스팅 사업자가 보안과 운영을 위해 접속 기록(IP 주소 등)을 처리할 수 있습니다.</p>
 <h2>문의</h2>
-<p>사이트 관련 문의는 <a href="https://github.com/mapcityne/daegu-apt-dashboard/issues">GitHub 이슈</a>로 남겨 주세요.</p>
+<p>사이트 관련 문의는 이메일 <a href="mailto:jinkypia@gmail.com">jinkypia@gmail.com</a> 또는 <a href="https://github.com/mapcityne/daegu-apt-dashboard/issues">GitHub 이슈</a>로 남겨 주세요.</p>
 <p>시행일: 2026년 11월 23일</p>"""
 
 if __name__ == "__main__":

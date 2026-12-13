@@ -1218,6 +1218,106 @@ def sgg_migration_section(code, sgg_nm, sido, sido_short, MG, sname):
             "주민등록 전입 신고 기준이라 아파트 거래와 직접 대응하지는 않습니다.</p>")
 
 
+def sido_people_section(sido, short, subs, MG, UN, show=12):
+    """시도 페이지: 시군구별 최근 12개월 인구 순이동(전입·전출)과 최신 미분양을 한 표로.
+    구가 있는 시는 구별 값이 없어 시 하나로 묶고, 구 페이지로 링크한다."""
+    if MG is None:
+        return ""
+    P, city = MG
+    net = P["순이동"]
+    m = net.columns[-1]
+    w = net.columns[net.columns > m - pd.DateOffset(months=12)]
+    pw = net.columns[(net.columns <= m - pd.DateOffset(months=12)) & (net.columns > m - pd.DateOffset(months=24))]
+    if len(w) < 12:
+        return ""
+    UP, ucity, mu = (None, set(), None) if UN is None else (UN[0], UN[1], UN[0].columns[-1])
+    units = {}  # 단위키 → (표시 이름, [(코드, 구 이름)], 대표 코드)
+    for r in subs.itertuples():
+        c = r.sggcd
+        if c not in net.index:
+            continue
+        cm = re.match(r"^(\S+?시)\s+(\S+)$", r.sggnm) if c in city else None
+        if cm:
+            k = c[:4]
+            u = units.setdefault(k, (cm.group(1), [], c))
+            u[1].append((c, cm.group(2)))
+        else:
+            units[c] = (r.sggnm, [], c)
+    rows = []
+    for k, (nm, gus, c) in units.items():
+        nv = net.loc[c, w].sum(min_count=12)
+        if pd.isna(nv):
+            continue
+        ins, outs = P["전입"].loc[c, w].sum(), P["전출"].loc[c, w].sum()
+        pv = net.loc[c, pw].sum(min_count=12) if len(pw) == 12 else np.nan
+        uv = uy = np.nan
+        if UP is not None:
+            uc = c if c in UP.index else None
+            if uc:
+                uv = UP.loc[uc, mu]
+                uy = UP.loc[uc].get(mu - pd.DateOffset(months=12), np.nan)
+        rows.append(dict(nm=nm, gus=gus, c=c, nv=nv, ins=ins, outs=outs, pv=pv, uv=uv, uy=uy))
+    if len(rows) < 3:
+        return ""
+    rows.sort(key=lambda x: -x["nv"])
+    span = f"{w[0]:%Y.%m}~{m:%Y.%m}"
+
+    def sg(x):
+        return "-" if pd.isna(x) else f"{x:+,.0f}".replace("-", "−")
+
+    def name(x):
+        if not x["gus"]:
+            return f'<a href="{x["c"]}.html#move">{e(x["nm"])}</a>'
+        return (f'{e(x["nm"])}<br><small>' + "·".join(f'<a href="{c}.html#move">{e(g)}</a>' for c, g in x["gus"])
+                + "</small>")
+
+    def ucell(x):
+        if pd.isna(x["uv"]):
+            return "-", "-"
+        d = "-" if pd.isna(x["uy"]) else ("0" if x["uv"] == x["uy"] else sg(x["uv"] - x["uy"]))
+        return f"{x['uv']:,.0f}호", d
+    trs = []
+    for x in rows:
+        u1, u2 = ucell(x)
+        nvs, pvs = sg(x["nv"]), sg(x["pv"])
+        trs.append((name(x), f'<b class="{sign_cls(nvs)}">{nvs}명</b>', f"{x['ins']:,.0f}", f"{x['outs']:,.0f}",
+                    f'<span class="{sign_cls(pvs)}">{pvs}</span>', u1,
+                    f'<span class="{sign_cls(u2)}">{u2}</span>' if u2 not in ("-", "0") else u2))
+    pos = [x for x in rows if x["nv"] > 0]
+    lead = (f"국가데이터처 국내인구이동통계로 최근 12개월({span}) {e(short)} 시군구 {len(rows)}곳(구가 있는 시는 하나로) 중 "
+            f"전입이 전출보다 많은 순유입 지역은 <b>{len(pos)}곳</b>입니다.")
+    hi, lo = rows[0], rows[-1]
+    if hi["nv"] > 0:
+        lead += f" 순유입이 가장 많은 곳은 {e(hi['nm'])}({hi['nv']:+,.0f}명)"
+        lead += (f", 순유출이 가장 많은 곳은 {e(lo['nm'])}({lo['nv']:,.0f}명)입니다.".replace("(-", "(−")
+                 if lo["nv"] < 0 else "입니다.")
+    elif lo["nv"] < 0:
+        lead += f" 순유출이 가장 많은 곳은 {e(lo['nm'])}({-lo['nv']:,.0f}명)입니다."
+    if sido in net.index and pd.notna(tot := net.loc[sido, w].sum(min_count=12)):
+        lead += (f" {e(short)} 전체로는 다른 시도와 오간 인구 기준 " + (f"{tot:,.0f}명 순유입" if tot > 0 else
+                 f"{-tot:,.0f}명 순유출" if tot < 0 else "순이동 0명") + "입니다.")
+    uu = [x for x in rows if pd.notna(x["uv"])]
+    if uu and mu is not None:
+        ut = sum(x["uv"] for x in uu)
+        top = max(uu, key=lambda x: x["uv"])
+        if ut > 0:
+            sh = top["uv"] / ut * 100
+            lead += (f" 미분양 주택은 {mu:%Y년 %-m월} 말 {e(top['nm'])}{josa(top['nm'], '이', '가')} {top['uv']:,.0f}호로 가장 많아 표에 있는 "
+                     f"{e(short)} 시군구 합계 {ut:,.0f}호의 {sh:.0f}%입니다.")
+        else:
+            lead += f" {mu:%Y년 %-m월} 말 미분양 주택은 모든 시군구가 0호입니다."
+    head = ["시군구", "순이동(12개월)", "전입", "전출", "그 전 12개월", f"미분양({mu:%y.%m})" if mu is not None else "미분양",
+            "1년 전 대비"]
+    tbl = table(head, trs[:show])
+    if len(trs) > show:
+        tbl += (f"<details><summary>나머지 {len(trs) - show}곳 보기</summary>" + table(head, trs[show:]) + "</details>")
+    return (f"<h2 id='people'>{e(short)} 시군구별 인구 이동·미분양</h2><p class='sub'>{lead} 시군구 이름을 누르면 월별 그래프를 "
+            f'볼 수 있습니다. <a href="../unsold.html">전국 미분양 현황</a></p>' + tbl
+            + "<p class='sub'>출처: 국가데이터처 「국내인구이동통계」, 국토교통부 「시·군·구별 미분양현황」(KOSIS). 순이동은 전입에서 "
+            "전출을 뺀 값이고, 구가 있는 시는 구별 값이 공개되지 않아 시 전체 값입니다. "
+            "주민등록·분양 통계라 아파트 실거래와 직접 대응하지는 않습니다.</p>")
+
+
 def load_completion():
     """KOSIS 시도별 아파트 준공 실적(data 브랜치 ext_completion.parquet) → 코드×월 표('00'은 전국)."""
     f = OUT_DIR / "ext_completion.parquet"
@@ -1566,8 +1666,10 @@ def main():
         if mon:
             nav.append(("monthly", "월별 통계"))
         csec = sido_completion_section(sido, short, CP)
+        psec = sido_people_section(sido, short, subs, MG, UN)
         nav += [("flow", "시군구별 흐름"), ("rise" if len(pc) else None, "많이 오른 곳"),
-                ("supply" if csec else None, "준공 실적"), ("brief", "시장 브리핑")]
+                ("supply" if csec else None, "준공 실적"), ("people" if psec else None, "인구 이동·미분양"),
+                ("brief", "시장 브리핑")]
         body[2] = subnav(nav)
         body.append("<h2 id='flow'>시군구별 가격 흐름</h2><p class='sub'>같은 단지끼리 비교한 가격지수입니다. 최근 3개월 "
                     "상승 폭이 큰 순서이고, 누르면 그 지역 순위와 브리핑을 볼 수 있습니다.</p><div class='rgrid'>"
@@ -1575,12 +1677,13 @@ def main():
                     + "</div>")
         body.append(band_section(pc, short, False) if len(pc) else '')
         body.append(csec)
+        body.append(psec)
         body.append(f"<h2 id='brief'>{e(short)} 시장 브리핑</h2><div class='card brief'>" + briefing_html(s, nat, "시군구", None)
                     + "</div>")
         body.append(site.coupang)
         site.write(f"r/{sido}.html", f"{short} 아파트 실거래가 순위와 시군구별 시세 | 실거래가 리포트",
                    page_desc(short, s, firsts[0][2] if firsts else None, len(recent), ref,
-                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트" + (", 아파트 준공 실적" if csec else ""), firsts[0][1] if firsts else ""),
+                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트" + (", 아파트 준공 실적" if csec else "") + (", 시군구별 인구 이동·미분양" if psec else ""), firsts[0][1] if firsts else ""),
                    "".join(body), [("전국", "index.html"), (short, None)])
         sido_rows.append((sido, short, s))
         print(f"{short}: 시군구 {len(subs)}쪽", flush=True)

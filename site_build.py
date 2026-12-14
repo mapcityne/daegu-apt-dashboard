@@ -633,7 +633,7 @@ class Site:
 <title>{e(title)}</title><meta name="description" content="{e(desc)}">
 {robots}<link rel="canonical" href="{url}">
 <meta property="og:title" content="{e(title)}"><meta property="og:description" content="{e(desc)}">
-<meta property="og:type" content="website"><meta property="og:url" content="{url}">
+<meta property="og:type" content="{'article' if path in REPORT_META else 'website'}"><meta property="og:url" content="{url}">
 <meta property="og:site_name" content="실거래가 리포트"><meta property="og:locale" content="ko_KR">
 <meta property="og:image" content="{self.base_url}/og.png"><meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
@@ -712,6 +712,15 @@ class Site:
             d = {"@context": "https://schema.org", "@type": "BreadcrumbList", "itemListElement": [
                 {"@type": "ListItem", "position": i + 1, "name": t, "item": self.url(h or path)}
                 for i, (t, h) in enumerate(crumbs)]}
+            if path in REPORT_META:  # 운영자가 쓴 월간 리포트: 기사(Article)로 표시
+                t, day = REPORT_META[path]
+                org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
+                       "url": f"{self.base_url}/", "logo": f"{self.base_url}/logo-mark.png"}
+                art = {"@type": "Article", "headline": t, "datePublished": day, "dateModified": day,
+                       "inLanguage": "ko", "mainEntityOfPage": self.url(path), "image": f"{self.base_url}/og.png",
+                       "author": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"}}
+                d.pop("@context")
+                d = {"@context": "https://schema.org", "@graph": [org, art, d]}
         else:
             return ""
         js = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
@@ -1775,6 +1784,7 @@ def main():
                 f'<p class="sub">1% 넘게 내린 시군구 중 하락 폭이 큰 순서입니다.</p>{plates(dn)}</div></div>')
     body.append("<h2>이번 달 전국 시장 이야기</h2><div class='card brief'>" + briefing_html(nat, None, "시도", None)
                 + "</div>")
+    body.append(latest_report_card())
     body.append(site.coupang)
     site.write("index.html", "전국 아파트 실거래가 순위와 시세 흐름 | 실거래가 리포트",
                f"전국 시군구 아파트 실거래가 순위, 1년 전보다 많이 오른 아파트, 지역별 상승·하락 판정을 매일 갱신합니다. "
@@ -2126,6 +2136,7 @@ def build_stats_page(site, nat_m, sido_month, sgg_month, m, last, gen, stamp):
             "지수의 전월 대비 변동입니다. 한 달 변동은 거래 구성에 따라 흔들릴 수 있어 3개월 흐름과 함께 보세요.</p>"
             "<div class='two'><div><h3>오른 곳</h3>" + sgg_tbl(idx_up, "지수_전월") + "</div><div><h3>내린 곳</h3>"
             + sgg_tbl(idx_dn, "지수_전월") + "</div></div>",
+            latest_report_card(),
             site.coupang]
     nat = nat_m.loc[m]
     desc = (f"{m:%Y년 %-m월} 전국 아파트 매매 {int(nat['거래량']):,}건(전월 대비 {pct(nat['거래량_전월'], 0)}, "
@@ -2259,6 +2270,22 @@ REPORT_2026_11 = """<h1>2026년 11월 아파트 시장 리포트: 거래는 줄�
 <h2>이 리포트를 읽을 때 주의할 점</h2>
 <ul><li>11월분은 신고기한(계약 후 30일)이 남아 있어 거래량이 더 늘어날 수 있는 잠정치입니다.</li><li>가격지수는 같은 단지·같은 면적 거래끼리만 비교한 자체 계산 지표로, 공식 지수와 다를 수 있습니다.</li><li>과거 계약 기록의 정리이며, 가격 예측이나 투자 권유가 아닙니다.</li></ul>
 <p>원본 숫자는 <a href="stats.html">월간 통계</a>에서, 계산 기준은 <a href="about.html">기준 안내</a>에서 확인할 수 있습니다.</p>"""
+
+# 월간 시장 리포트 목록(최신이 앞). 첫 화면·월간 통계에서 최신 리포트로 링크하고, 리포트 페이지엔 Article 구조화 데이터를 단다.
+REPORTS = [("report-2026-11.html", "2026년 11월 아파트 시장 리포트: 거래는 줄고, 가격은 수도권만 올랐다", "2026-12-13")]
+REPORT_META = {h: (t, d) for h, t, d in REPORTS}
+
+
+def latest_report_card(up=""):
+    """최신 월간 리포트로 가는 짧은 안내(본문 흐름 안의 일반 링크)."""
+    if not REPORTS:
+        return ""
+    h, t, d = REPORTS[0]
+    return (f'<div class="card report-link"><p class="rl-k">월간 시장 리포트 · {d.replace("-", ".")}</p>'
+            f'<p class="rl-t"><a href="{up}{h}">{e(t)}</a></p>'
+            '<p class="rl-s">그달 실거래가 숫자가 무엇을 말하는지 운영자가 직접 해석해 정리한 글입니다. '
+            f'<a href="{up}reports.html">지난 리포트 보기</a></p></div>')
+
 
 REPORTS_INDEX = """<h1>월간 시장 리포트</h1>
 <p>매달 실거래가 집계가 끝나면, 숫자를 나열하는 데서 그치지 않고 그달 시장이 어떻게 움직였는지 운영자가 직접 해석해 정리합니다.</p>

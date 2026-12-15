@@ -101,3 +101,44 @@ def monthly(t_all: pd.DataFrame, t_price: pd.DataFrame, idx: pd.Series, last: pd
     d["중위가_전년"] = (d["중위가"] / d["중위가"].shift(12) - 1) * 100
     d["상태"] = [month_status(m, last) for m in d.index]
     return d.iloc[-n:]
+
+
+# ───────────────────────── 단지 페이지: 층별 시세 ─────────────────────────
+FLOOR_BANDS = [(1, 5, "1~5층"), (6, 10, "6~10층"), (11, 15, "11~15층"), (16, 20, "16~20층"),
+               (21, 30, "21~30층"), (31, 999, "31층 이상")]
+FLOOR_MIN = 3  # 층대 비교 문장에 넣는 최소 거래 수
+
+
+def floor_section(ma: pd.DataFrame, area, fmt, table, min_total=10) -> str:
+    """대표 면적의 최근 1년 거래(해제·직거래 제외)를 층대로 묶어 거래 수·중위·최저·최고·최근 거래를 보여 준다.
+    층 정보가 있는 거래가 min_total건 미만이거나, 거래 FLOOR_MIN건 이상인 층대가 2개 미만이면 그리지 않는다."""
+    f = ma.dropna(subset=["층"])
+    f = f[f["층"] >= 1]
+    if len(f) < min_total:
+        return ""
+    rows, stat = [], []
+    for lo, hi, lab in FLOOR_BANDS:
+        b = f[(f["층"] >= lo) & (f["층"] <= hi)].sort_values("계약일자")
+        if not len(b):
+            continue
+        lt = b.iloc[-1]
+        med = b["거래금액_억"].median()
+        rows.append((f"<b>{lab}</b>", f"{len(b):,}건", f"<b>{fmt(med)}</b>", fmt(b["거래금액_억"].min()),
+                     fmt(b["거래금액_억"].max()),
+                     f"{fmt(lt['거래금액_억'])} <span class='muted'>{lt['계약일자']:%y.%m.%d} {int(lt['층'])}층</span>"))
+        stat.append((lab, len(b), med))
+    ok = [s for s in stat if s[1] >= FLOOR_MIN]
+    if len(ok) < 2:
+        return ""
+    most = max(stat, key=lambda s: s[1])
+    top, low = max(ok, key=lambda s: s[2]), min(ok, key=lambda s: s[2])
+    text = (f"전용 {area}㎡ 최근 1년 거래 {len(f):,}건 중 가장 많이 거래된 층대는 <b>{most[0]}</b>({most[1]:,}건)입니다. ")
+    if top[2] == low[2]:
+        text += f"거래 {FLOOR_MIN}건 이상인 층대끼리 보면 중위 거래가가 모두 {fmt(top[2])}으로 같습니다."
+    else:
+        text += (f"거래 {FLOOR_MIN}건 이상인 층대끼리 보면 중위 거래가는 {top[0]}이 <b>{fmt(top[2])}</b>으로 가장 높고 "
+                 f"{low[0]}이 <b>{fmt(low[2])}</b>으로 가장 낮아 {top[2] - low[2]:,.2f}억"
+                 f"({(top[2] / low[2] - 1) * 100:.1f}%) 차이가 납니다.")
+    return (f"<h2 id='floor'>전용 {area}㎡ 층별 시세</h2><p class='sub'>가장 많이 거래된 면적의 최근 1년 거래(해제·직거래 "
+            "제외)를 층대로 묶었습니다. 같은 층대라도 동·향·계약 시기에 따라 가격이 달라 단순 비교에는 한계가 있습니다.</p>"
+            f"<p>{text}</p>" + table(["층대", "거래", "중위", "최저", "최고", "최근 거래"], rows))

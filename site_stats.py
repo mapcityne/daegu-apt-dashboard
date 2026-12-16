@@ -142,3 +142,47 @@ def floor_section(ma: pd.DataFrame, area, fmt, table, min_total=10) -> str:
     return (f"<h2 id='floor'>전용 {area}㎡ 층별 시세</h2><p class='sub'>가장 많이 거래된 면적의 최근 1년 거래(해제·직거래 "
             "제외)를 층대로 묶었습니다. 같은 층대라도 동·향·계약 시기에 따라 가격이 달라 단순 비교에는 한계가 있습니다.</p>"
             f"<p>{text}</p>" + table(["층대", "거래", "중위", "최저", "최고", "최근 거래"], rows))
+
+
+# ───────────────────────── 시군구 페이지: 84㎡ 가격대별 단지 ─────────────────────────
+PRICE_BANDS = [(0, 3, "3억 미만"), (3, 5, "3억~5억"), (5, 7, "5억~7억"), (7, 10, "7억~10억"),
+               (10, 15, "10억~15억"), (15, 20, "15억~20억"), (20, np.inf, "20억 이상")]
+
+
+def budget_section(q3: pd.DataFrame, name, last, fmt, table, link, lo=80, hi=86,
+                   min_trades=2, min_cx=5, show=5) -> str:
+    """최근 3개월 전용 84㎡ 안팎 거래가 min_trades건 이상인 단지를 단지별 중위 거래가로 가격대에 나눠
+    가격대별 단지 수·비중과 거래가 많은 단지(최대 show곳)를 보여 준다.
+    단지가 min_cx곳 미만이거나 가격대가 2개 미만이면 그리지 않는다. link(단지키, 단지명) → HTML."""
+    g = q3[(q3["전용면적"] >= lo) & (q3["전용면적"] < hi)]
+    if not len(g):
+        return ""
+    agg = g.groupby("단지키").agg(단지명=("단지명", "first"), 법정동=("법정동", "first"),
+                                중위=("거래금액_억", "median"), 건수=("거래금액_억", "size"))
+    agg = agg[agg["건수"] >= min_trades]
+    if len(agg) < min_cx:
+        return ""
+    rows, stat = [], []
+    for a, b, lab in PRICE_BANDS:
+        s = agg[(agg["중위"] >= a) & (agg["중위"] < b)].sort_values(["건수", "중위"], ascending=False)
+        if not len(s):
+            continue
+        ex = ", ".join(f"{link(k, r.단지명)} <span class='muted'>{fmt(r.중위)}</span>"
+                       for k, r in s.head(show).iterrows())
+        more = f" <span class='muted'>외 {len(s) - show}곳</span>" if len(s) > show else ""
+        rows.append((f"<b>{lab}</b>", f"{len(s):,}곳", f"{len(s) / len(agg) * 100:.0f}%", ex + more))
+        stat.append((lab, len(s), a, b))
+    if len(stat) < 2:
+        return ""
+    most = max(stat, key=lambda x: x[1])
+    under5 = int((agg["중위"] < 5).sum())
+    over10 = int((agg["중위"] >= 10).sum())
+    text = (f"최근 3개월 전용 84㎡ 안팎 거래가 {min_trades}건 이상인 단지 <b>{len(agg):,}곳</b> 가운데 단지별 중위 거래가가 "
+            f"가장 많이 몰린 가격대는 <b>{most[0]}</b>({most[1]:,}곳, {most[1] / len(agg) * 100:.0f}%)입니다. "
+            f"5억 미만 단지는 {under5:,}곳, 10억 이상 단지는 {over10:,}곳이고, 단지별 중위 거래가는 "
+            f"{fmt(agg['중위'].min())}부터 {fmt(agg['중위'].max())}까지 걸쳐 있습니다.")
+    return (f"<h2 id='budget'>{name} 84㎡ 가격대별 단지</h2><p class='sub'>계약일 "
+            f"{last - pd.Timedelta(days=89):%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래(해제·직거래 제외) 중 전용 84㎡ 안팎"
+            f"({lo}~{hi}㎡ 미만) 거래가 {min_trades}건 이상인 단지를 단지별 중위 거래가로 나눴습니다. 가격대마다 거래가 "
+            f"많은 단지 {show}곳까지 적었고, 층·동·계약 시기에 따라 실제 거래가는 이 범위를 벗어날 수 있습니다.</p>"
+            f"<p>{text}</p>" + table(["가격대", "단지 수", "비중", "거래 많은 단지(중위 거래가)"], rows))

@@ -1609,6 +1609,9 @@ def main():
             bud = ST.budget_section(q3[q3["시군구코드"] == code], e(name), last, eok, table, cx_name)
             body.append(bud)
             nav.append(("budget", "가격대별 단지") if bud else (None, None))
+            asec = ST.age_section(q3[q3["시군구코드"] == code], e(rg["sggnm"]), last, eok, table, cx_name)
+            body.append(asec)
+            nav.append(("age", "신축·구축") if asec else (None, None))
             hsec = sgg_highs_section(h3_g.get(code, h3.iloc[0:0]), rg["sggnm"], short, h3_sh, last)
             body.append(hsec)
             nav.append(("high", "신고가") if hsec else (None, None))
@@ -1646,6 +1649,7 @@ def main():
             site.write(f"r/{code}.html", f"{name} 아파트 실거래가 순위와 시세 흐름 | 실거래가 리포트",
                        page_desc(name, ss, tp.iloc[0] if len(r_sgg) else None, len(r_sgg), ref,
                                  ("최근 한 달 실거래가 순위 10, " + ("84㎡·59㎡ 단지별 시세, " if sz else "") + ("84㎡ 가격대별 단지, " if bud else "")
+                                  + ("신축·구축 연차별 시세, " if asec else "")
                                   + ("최근 3개월 신고가 거래, " if hsec else "")
                                   + ("동네별 시세, " if dsec else "")
                                   + "1년 전보다 많이 오른 아파트" + ("·내린 아파트" if fsec else "")

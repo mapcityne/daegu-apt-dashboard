@@ -186,3 +186,61 @@ def budget_section(q3: pd.DataFrame, name, last, fmt, table, link, lo=80, hi=86,
             f"({lo}~{hi}㎡ 미만) 거래가 {min_trades}건 이상인 단지를 단지별 중위 거래가로 나눴습니다. 가격대마다 거래가 "
             f"많은 단지 {show}곳까지 적었고, 층·동·계약 시기에 따라 실제 거래가는 이 범위를 벗어날 수 있습니다.</p>"
             f"<p>{text}</p>" + table(["가격대", "단지 수", "비중", "거래 많은 단지(중위 거래가)"], rows))
+
+
+# ───────────────────────── 시군구 페이지: 준공 연차별(신축·구축) 시세 ─────────────────────────
+AGE_BANDS = [(0, 5, "준공 5년 이내"), (6, 10, "6~10년"), (11, 20, "11~20년"), (21, 30, "21~30년"),
+             (31, 999, "30년 초과")]
+
+
+def age_section(q3: pd.DataFrame, name, last, fmt, table, link, lo=80, hi=86,
+                min_total=20, min_band=3, show=3) -> str:
+    """최근 3개월 거래(해제·직거래 제외)를 '계약 연도 - 건축년도' 연차로 묶어 연차별 거래 수·단지 수·
+    전용 3.3㎡당 중위가·84㎡ 안팎 중위가(3건 이상)와 거래 많은 단지를 보여 준다.
+    거래가 min_total건 미만이거나 min_band건 이상인 연차가 2개 미만이면 그리지 않는다."""
+    d = q3.dropna(subset=["건축년도"])
+    if len(d) < min_total:
+        return ""
+    age = (d["계약일자"].dt.year - d["건축년도"].astype(float)).clip(lower=0)
+    rows, stat = [], []
+    for a, b, lab in AGE_BANDS:
+        s = d[(age >= a) & (age <= b)]
+        if len(s) < min_band:
+            continue
+        m84 = s[(s["전용면적"] >= lo) & (s["전용면적"] < hi)]["거래금액_억"]
+        cx = s.groupby("단지키").agg(단지명=("단지명", "first"), 준공=("건축년도", "max"),
+                                    건수=("거래금액", "size")).sort_values(["건수", "준공"], ascending=False)
+        ex = ", ".join(f"{link(k, r.단지명)} <span class='muted'>{int(r.준공)}년·{r.건수}건</span>"
+                       for k, r in cx.head(show).iterrows())
+        more = f" <span class='muted'>외 {len(cx) - show}곳</span>" if len(cx) > show else ""
+        py = float(s["평당가"].median())
+        rows.append((f"<b>{lab}</b>", f"{len(s):,}건", f"{len(cx):,}곳", f"{py:,.0f}만원",
+                     fmt(m84.median()) if len(m84) >= 3 else "-", ex + more))
+        stat.append((lab, len(s), py, float(m84.median()) if len(m84) >= 3 else np.nan))
+    if len(stat) < 2:
+        return ""
+    n = len(d)
+    new = next((x for x in stat if x[0] == AGE_BANDS[0][2]), None)
+    parts = []
+    if new:
+        parts.append(f"최근 3개월 거래 <b>{n:,}건</b> 가운데 준공 5년 이내 신축 거래는 <b>{new[1]:,}건</b>"
+                     f"({new[1] / n * 100:.0f}%)입니다.")
+    else:
+        parts.append(f"최근 3개월 거래 <b>{n:,}건</b> 가운데 준공 5년 이내 신축 거래는 {min_band}건 미만이었습니다.")
+    top = max(stat, key=lambda x: x[1])
+    parts.append(f"거래가 가장 많았던 연차는 <b>{top[0]}</b>({top[1]:,}건, {top[1] / n * 100:.0f}%)입니다.")
+    first, oldest = stat[0], stat[-1]
+    if first is not oldest:
+        r = first[2] / oldest[2]
+        tail = ("비슷한 수준입니다." if abs(r - 1) < 0.1 else f"<b>{r:.1f}배</b> 차이가 납니다." if r > 1
+                else f"오히려 {oldest[0]} 쪽이 {(1 / r - 1) * 100:.0f}% 높습니다.")
+        parts.append(f"전용 3.3㎡당 중위 거래가는 {first[0]} {first[2]:,.0f}만원, {oldest[0]} {oldest[2]:,.0f}만원으로 "
+                     + tail)
+        if pd.notna(first[3]) and pd.notna(oldest[3]):
+            parts.append(f"84㎡ 안팎 중위 거래가는 각각 {fmt(first[3])}, {fmt(oldest[3])}입니다.")
+    return (f"<h2 id='age'>{name} 신축·구축 아파트 시세</h2><p class='sub'>계약일 "
+            f"{last - pd.Timedelta(days=89):%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래(해제·직거래 제외)를 "
+            "준공 연차(계약 연도 − 건축년도)로 묶었습니다. 84㎡ 안팎은 전용 "
+            f"{lo}~{hi}㎡ 미만 거래가 3건 이상일 때만 적었고, 입지·면적·층이 다른 거래가 섞인 단순 비교입니다.</p>"
+            f"<p>{' '.join(parts)}</p>"
+            + table(["준공 연차", "거래", "단지 수", "3.3㎡당 중위", "84㎡ 중위", "거래 많은 단지"], rows))

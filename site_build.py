@@ -960,9 +960,11 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                   f"{info[x]['main']}㎡ {eok(info[x]['last'])}") for x in near]
         pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last)
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
+        peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
         body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
                 f'<p class="why">{" ".join(lines)}</p></section>', f'<p class="stamp">{stamp}</p>',
-                subnav([("area", "면적별 시세"), ("pos", "동네·시군구 비교") if pos else (None, None),
+                subnav([("area", "면적별 시세"), ("peak", "최고가 비교") if peak else (None, None),
+                        ("pos", "동네·시군구 비교") if pos else (None, None),
                         ("month", "월별 추이"), ("floor", "층별 시세") if flo else (None, None),
                         ("deals", "최근 거래"),
                         ("near", "주변 단지") if nrows else (None, None)]), site.ad(),
@@ -971,7 +973,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                 "최고가는 2023년 12월 이후 수집 기간 안의 최고 거래가, 1년 변동은 최근 3개월과 1년 전 같은 3개월 "
                 "중위 거래가 비교(두 시점 각 2건 이상일 때)입니다.</p>"
                 + table(["전용", "1년 거래", "최근 거래", "3개월 중위", "1년 범위", "최고가", "1년 변동"], rows),
-                pos,
+                peak, pos,
                 f"<h2 id='month'>전용 {v['main']}㎡ 월별 거래</h2><p class='sub'>가장 많이 거래된 면적의 최근 12개월 "
                 "계약월별 거래 수와 중위·최저·최고 거래가입니다(해제·직거래 제외). 최근 한 달은 신고기한(계약 후 30일) "
                 "전이라 늘어날 수 있습니다.</p>" + table(["계약월", "거래", "중위", "최저", "최고"], mrows),
@@ -988,7 +990,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         desc = (f"{v['nm']}({where}) 아파트 실거래가. 최근 1년 {len(gy):,}건 거래, 전용 {v['main']}㎡ 최근 "
                 f"{eok(ma['거래금액_억'].iloc[-1])}({ma['계약일자'].iloc[-1]:%Y.%m.%d})"
                 + (f", 3개월 중위 {eok(mq['거래금액_억'].median())}" if len(mq) >= 3 else "")
-                + ". 면적별 시세·월별 거래·" + ("층별 시세·" if flo else "") + "최근 거래 내역.")
+                + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("층별 시세·" if flo else "") + "최근 거래 내역.")
         site.write(f"c/{k}.html", f"{v['nm']} 실거래가 ({v['sggnm']} {v['dong']}) | 실거래가 리포트", desc,
                    "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
                                    (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])

@@ -244,3 +244,47 @@ def age_section(q3: pd.DataFrame, name, last, fmt, table, link, lo=80, hi=86,
             f"{lo}~{hi}㎡ 미만 거래가 3건 이상일 때만 적었고, 입지·면적·층이 다른 거래가 섞인 단순 비교입니다.</p>"
             f"<p>{' '.join(parts)}</p>"
             + table(["준공 연차", "거래", "단지 수", "3.3㎡당 중위", "84㎡ 중위", "거래 많은 단지"], rows))
+
+
+# ───────────────────────── 단지 페이지: 최고가와 비교 ─────────────────────────
+def peak_section(g: pd.DataFrame, gy: pd.DataFrame, main, last, fmt, table, min_area=5, show=6) -> str:
+    """단지 페이지: 면적별 수집 기간 최고가(계약일·층)와 최근 3개월 중위 거래가를 견주고, 최근 3개월 동안
+    그 전까지의 최고가를 넘은 거래(신고가) 수를 센다. g: 이 단지 전체 거래(해제·직거래 제외), gy: 최근 1년.
+    최근 1년 거래가 있고 전체 거래가 min_area건 이상인 면적만 쓰며, 최근 3개월 거래 2건 이상인 면적이 없으면 그리지 않는다."""
+    q0 = last - pd.Timedelta(days=89)
+    areas = gy["면적타입"].value_counts()
+    rows, stat = [], {}
+    for a in areas.index[:show]:
+        ag = g[g["면적타입"] == a].sort_values(["계약일자", "거래금액_억"])
+        if len(ag) < min_area:
+            continue
+        pk = ag.loc[ag["거래금액_억"].idxmax()]
+        prev = ag["거래금액_억"].cummax().shift(1)
+        aq = ag[ag["계약일자"] > q0]
+        new_hi = int((aq["거래금액_억"] > prev[aq.index]).sum()) if len(aq) else 0
+        med = aq["거래금액_억"].median() if len(aq) >= 2 else np.nan
+        ratio = med / pk["거래금액_억"] * 100 if pd.notna(med) else np.nan
+        lt = ag.iloc[-1]
+        fl = f" {int(pk['층'])}층" if pd.notna(pk["층"]) else ""
+        rows.append((f"<b>{a}㎡</b>", f"<b>{fmt(pk['거래금액_억'])}</b> <span class='muted'>{pk['계약일자']:%y.%m.%d}{fl}</span>",
+                     f"{fmt(lt['거래금액_억'])} <span class='muted'>{lt['계약일자']:%y.%m.%d}</span>",
+                     f"{fmt(med)} <span class='muted'>{len(aq)}건</span>" if pd.notna(med) else "-",
+                     f"{ratio:.0f}%" if pd.notna(ratio) else "-", f"{new_hi}건" if len(aq) else "-"))
+        stat[a] = (pk, med, ratio, new_hi, len(aq))
+    if not any(pd.notna(s[1]) for s in stat.values()):
+        return ""
+    a = main if main in stat and pd.notna(stat[main][1]) else next(x for x, s in stat.items() if pd.notna(s[1]))
+    pk, med, ratio, new_hi, nq = stat[a]
+    fl = f", {int(pk['층'])}층" if pd.notna(pk["층"]) else ""
+    text = (f"전용 {a}㎡의 수집 기간 최고가는 <b>{fmt(pk['거래금액_억'])}</b>({pk['계약일자']:%Y.%m.%d}{fl})입니다. "
+            f"최근 3개월 중위 거래가 {fmt(med)}({nq}건)은 이 최고가의 <b>{ratio:.0f}%</b> 수준이고, ")
+    text += (f"최근 3개월 안에 그 전까지의 최고가를 넘은 거래가 <b>{new_hi}건</b> 있었습니다." if new_hi
+             else "최근 3개월 동안 그 전까지의 최고가를 넘은 거래는 없었습니다.")
+    n_new = sum(s[3] for s in stat.values())
+    if len(stat) > 1:
+        text += f" 표의 면적 {len(stat)}개를 합치면 최근 3개월 신고가 거래는 {n_new}건입니다."
+    return (f"<h2 id='peak'>최고가와 비교</h2><p class='sub'>최고가는 2023년 12월 이후 수집 기간 안에서 같은 면적"
+            "(전용 소수점 반올림) 최고 거래가이며, 그 이전 거래는 반영하지 않습니다. 해제·직거래는 뺐고, 최고가 대비는 "
+            f"계약일 {q0:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 중위 거래가(2건 이상일 때) ÷ 최고가입니다. 층·동·향에 따라 "
+            "같은 면적도 가격 차이가 큽니다.</p>"
+            f"<p>{text}</p>" + table(["전용", "최고가(계약일·층)", "최근 거래", "3개월 중위", "최고가 대비", "3개월 신고가"], rows))

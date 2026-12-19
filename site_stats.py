@@ -288,3 +288,105 @@ def peak_section(g: pd.DataFrame, gy: pd.DataFrame, main, last, fmt, table, min_
             f"계약일 {q0:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 중위 거래가(2건 이상일 때) ÷ 최고가입니다. 층·동·향에 따라 "
             "같은 면적도 가격 차이가 큽니다.</p>"
             f"<p>{text}</p>" + table(["전용", "최고가(계약일·층)", "최근 거래", "3개월 중위", "최고가 대비", "3개월 신고가"], rows))
+
+
+
+# ───────────────────────── 전국 3.3㎡당 시세 순위 페이지 ─────────────────────────
+def _ro(w):
+    """받침이 있으면 '으로', 없거나 ㄹ이면 '로'."""
+    b = (ord(w[-1]) - 0xAC00) % 28 if "가" <= w[-1] <= "힣" else 0
+    return "로" if b in (0, 8) else "으로"
+
+
+def _ig(w):
+    return "이" if "가" <= w[-1] <= "힣" and (ord(w[-1]) - 0xAC00) % 28 else "가"
+
+
+def pyeong_page(d: pd.DataFrame, last, sido_short, nm, link_cx, table, subnav, e,
+                min_sgg=30, min_cx=3, top_cx=50, show_sgg=50):
+    """전국 최근 3개월 거래(해제·직거래 제외)의 전용 3.3㎡당 중위 거래가(만원)를 시도·시군구·단지별로 줄 세운다.
+    d: 시군구코드·단지키·단지명·법정동·평당가·계약일자.
+    기간 간 변동은 단지 구성 차이가 섞여 오해를 부르므로 넣지 않는다(변동은 시군구 페이지의 같은 단지 가격지수).
+    돌려주는 값: ((광고 위 본문, 광고 아래 본문), 설명문) 또는 None."""
+    now = d[(d["계약일자"] > last - pd.Timedelta(days=90)) & d["평당가"].notna()].copy()
+    if len(now) < 1000:
+        return None
+    now["시도"] = now["시군구코드"].str[:2]
+    man = lambda v: f"{v:,.0f}만원"  # noqa: E731
+    nat_m = float(now["평당가"].median())
+
+    # 시도별(거래 30건 이상)
+    s = now.groupby("시도")["평당가"].agg(["median", "size"])
+    srows = sorted([(c, short, float(s.loc[c, "median"]), int(s.loc[c, "size"]))
+                    for c, short in sido_short.items() if c in s.index and s.loc[c, "size"] >= 30],
+                   key=lambda r: -r[2])
+    if len(srows) < 2:
+        return None
+    sido_tbl = table(["순위", "시도", "3.3㎡당 중위", "거래", "전국 대비"], [
+        (i + 1, f'<a href="r/{c}.html">{e(short)}</a>', f"<b>{man(m)}</b>", f"{n:,}건", f"{m / nat_m:.2f}")
+        for i, (c, short, m, n) in enumerate(srows)], "rank")
+
+    # 시군구별(최근 3개월 거래 min_sgg건 이상)
+    g = now.groupby("시군구코드").agg(m=("평당가", "median"), n=("평당가", "size"),
+                                  q1=("평당가", lambda x: x.quantile(.25)), q3=("평당가", lambda x: x.quantile(.75)))
+    g = g[g["n"] >= min_sgg].sort_values(["m", "n"], ascending=False)
+    if len(g) < 10:
+        return None
+    sgg_rows = [(i + 1, f'<a href="r/{c}.html">{e(nm(c))}</a>', f"<b>{man(r.m)}</b>",
+                 f"{r.q1:,.0f}~{r.q3:,.0f}만원", f"{int(r.n):,}건", f"{r.m / nat_m:.2f}")
+                for i, (c, r) in enumerate(g.iterrows())]
+    head = ["순위", "시군구", "3.3㎡당 중위", "가운데 절반 범위", "거래", "전국 대비"]
+    sgg_tbl = table(head, sgg_rows[:show_sgg], "rank")
+    if len(sgg_rows) > show_sgg:
+        sgg_tbl += (f'<details class="as-table"><summary>나머지 {len(sgg_rows) - show_sgg}곳 보기</summary>'
+                    + table(head, sgg_rows[show_sgg:], "rank") + "</details>")
+
+    # 시도마다 3.3㎡당 중위가 가장 높은 시군구
+    top_by_sido = []
+    for c, short, m, n in srows:
+        gi = g[g.index.str[:2] == c]
+        if len(gi) >= 2:
+            top_by_sido.append((f'<a href="r/{c}.html">{e(short)}</a>', f'<a href="r/{gi.index[0]}.html">{e(nm(gi.index[0]))}</a>',
+                                f"<b>{man(gi.iloc[0].m)}</b>", f'<a href="r/{gi.index[-1]}.html">{e(nm(gi.index[-1]))}</a>',
+                                man(gi.iloc[-1].m), f"{gi.iloc[0].m / gi.iloc[-1].m:.1f}배"))
+    gap_tbl = table(["시도", "가장 높은 시군구", "3.3㎡당", "가장 낮은 시군구", "3.3㎡당", "차이"], top_by_sido) if top_by_sido else ""
+
+    # 단지별(최근 3개월 거래 min_cx건 이상)
+    cx = now.groupby("단지키").agg(단지명=("단지명", "first"), sgg=("시군구코드", "first"), 동=("법정동", "first"),
+                                  m=("평당가", "median"), n=("평당가", "size"))
+    cx = cx[cx["n"] >= min_cx].sort_values(["m", "n"], ascending=False)
+    top = cx.head(top_cx)
+    cx_rows = [(i + 1, link_cx(k, r.단지명), f'<a href="r/{r.sgg}.html">{e(nm(r.sgg))}</a> {e(r.동)}',
+                f"<b>{man(r.m)}</b>", f"{int(r.n)}건") for i, (k, r) in enumerate(top.iterrows())]
+    cx_tbl = table(["순위", "단지", "지역", "3.3㎡당 중위", "거래"], cx_rows, "rank")
+    n_sgg = top["sgg"].map(nm).value_counts()
+
+    # 요약 문단(실제 숫자)
+    hi, lo = srows[0], srows[-1]
+    t1, b1 = g.index[0], g.index[-1]
+    over = int((g["m"] > nat_m).sum())
+    lead = [f"최근 3개월 전국 아파트 거래 <b>{len(now):,}건</b>의 전용 3.3㎡당 중위 거래가는 <b>{man(nat_m)}</b>입니다.",
+            f"시도 중에서는 {e(hi[1])}{_ig(hi[1])} {man(hi[2])}{_ro(man(hi[2]))} 가장 높고 {e(lo[1])}{_ig(lo[1])} "
+            f"{man(lo[2])}{_ro(man(lo[2]))} 가장 낮아 {hi[2] / lo[2]:.1f}배 차이입니다.",
+            f"거래 {min_sgg}건 이상 시군구 {len(g):,}곳 중 1위는 {e(nm(t1))}({man(g.iloc[0].m)}, 전국 중위의 "
+            f"{g.iloc[0].m / nat_m:.1f}배), 가장 낮은 곳은 {e(nm(b1))}({man(g.iloc[-1].m)})이며, 전국 중위보다 높은 "
+            f"시군구는 {over:,}곳입니다.",
+            f"단지별로는 {e(nm(top.iloc[0].sgg))} {e(top.iloc[0].단지명)}({man(top.iloc[0].m)})이 가장 높고, 상위 "
+            f"{len(top)}곳이 가장 많은 시군구는 {e(n_sgg.index[0])}({n_sgg.iloc[0]}곳)입니다."]
+    desc = (f"{last:%Y.%m.%d}까지 최근 3개월 전국 아파트 전용 3.3㎡당(평당) 중위 거래가 {man(nat_m)}. "
+            f"시도 1위 {hi[1]} {man(hi[2])}, 시군구 1위 {nm(t1)} {man(g.iloc[0].m)}. 시군구 {len(g)}곳 순위와 단지 순위 {len(top)}.")
+    start = last - pd.Timedelta(days=89)
+    upper = (subnav([("sido", "시도별"), ("sgg", "시군구 순위"), ("gap", "시도 안 격차") if gap_tbl else (None, None),
+                     ("cx", "단지 순위")])
+             + f'<p class="lead">계약일 {start:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래(해제·직거래 제외)의 '
+             f'전용면적 3.3㎡당 거래가를 지역·단지별 중위값으로 모았습니다. {" ".join(lead)}</p>')
+    lower = (f'<h2 id="sido">시도별 3.3㎡당 중위 거래가</h2><p class="sub">최근 3개월 거래 30건 이상인 시도입니다. '
+             f'전국 대비는 전국 중위({man(nat_m)})를 1로 본 배수입니다.</p>' + sido_tbl
+             + f'<h2 id="sgg">시군구 3.3㎡당 중위 거래가 순위</h2><p class="sub">최근 3개월 거래 {min_sgg}건 이상인 '
+             f'시군구 {len(g):,}곳입니다. 가운데 절반 범위는 거래를 3.3㎡당 금액순으로 세웠을 때 하위 25%~상위 25% 사이 '
+             '값입니다. 시군구를 누르면 같은 단지끼리 견준 가격 변동(가격지수)을 볼 수 있습니다.</p>' + sgg_tbl
+             + (f'<h2 id="gap">시도 안 시군구 격차</h2><p class="sub">거래 {min_sgg}건 이상 시군구가 2곳 이상인 시도에서 '
+                '3.3㎡당 중위 거래가가 가장 높은 곳과 가장 낮은 곳입니다.</p>' + gap_tbl if gap_tbl else "")
+             + f'<h2 id="cx">3.3㎡당 중위 거래가가 높은 단지 {len(top)}</h2><p class="sub">최근 3개월 거래 {min_cx}건 이상 '
+             f'단지 {len(cx):,}곳 중 상위 {len(top)}곳입니다.</p>' + cx_tbl)
+    return (upper, lower), desc

@@ -685,7 +685,7 @@ class Site:
 
         main_links = [("index.html", "전국 시세"), ("reports.html", "월간 시장 리포트"), ("news.html", "주요 뉴스"), ("today.html", "오늘 공개 거래"),
                       ("stats.html", "월간 통계"), ("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위"),
-                      ("highs.html", "신고가 거래"), ("unsold.html", "미분양 현황")]
+                      ("volume.html", "거래 많은 단지"), ("highs.html", "신고가 거래"), ("unsold.html", "미분양 현황")]
         out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">',
                '<p class="side-h">시세 보기</p><ul class="tree">'
                + "".join(f"<li>{link(h, t)}</li>" for h, t in main_links) + "</ul>",
@@ -1546,6 +1546,7 @@ def main():
     size_all = []  # 전국 84㎡·59㎡ 순위 페이지용 최근 거래
     high_all = []  # 전국 신고가 페이지용 최근 4개월 거래(신고가 표시 포함)
     py_all = []  # 전국 3.3㎡당 시세 순위 페이지용 최근 4개월 거래
+    vol_all = []  # 전국 거래 많은 단지 페이지용 최근 약 16개월 거래(해제 제외, 직거래 포함)
 
     sido_rows, sido_first = [], {}
     for sido in SIDO_SHORT:
@@ -1568,6 +1569,8 @@ def main():
                                  ["시군구코드", "단지키", "단지명", "법정동", "전용면적", "거래금액_억", "계약일자"]])
         py_all.append(t_px.loc[t_px["계약일자"] > last - pd.Timedelta(days=120),
                                ["시군구코드", "단지키", "단지명", "법정동", "평당가", "계약일자"]])
+        vol_all.append(t_all.loc[t_all["계약일자"] > last - pd.Timedelta(days=490),
+                                 ["시군구코드", "단지키", "단지명", "법정동", "면적타입", "거래금액_억", "거래유형", "계약일자"]])
         nh = A.mark_new_highs(t_px)
         high_all.append(nh.loc[nh["계약일자"] > last - pd.Timedelta(days=120),
                                ["시군구코드", "단지키", "단지명", "법정동", "전용면적", "층", "거래금액", "직전최고가",
@@ -1725,6 +1728,9 @@ def main():
     # ── 전국 3.3㎡당(평당) 시세 순위 페이지
     build_pyeong_page(site, pd.concat(py_all), sname, last_all, stamp)
     del py_all
+    # ── 전국 거래 많은 아파트 단지 페이지
+    build_volume_page(site, pd.concat(vol_all), sname, last_all, stamp)
+    del vol_all
     # ── 전국 신고가 거래 페이지
     build_highs_page(site, pd.concat(high_all), sname, last_all, stamp)
     # ── 전국 미분양 현황 페이지(KOSIS)
@@ -1760,7 +1766,7 @@ def main():
             f'<p class="lead">{ref:%Y년 %-m월} 기준, 같은 단지끼리 비교한 가격지수입니다. 최근 3개월 흐름은 '
             f'<b>{e(j)}</b>{"로" if j.endswith("류") else "으로"} 판정했습니다.</p>'
             '<p class="home-links"><a href="news.html">주요 뉴스</a><a href="today.html">오늘 공개된 거래</a><a href="stats.html">월간 통계</a>'
-            '<a href="size.html">전국 84㎡ 시세 순위</a><a href="pyeong.html">평당가 순위</a><a href="highs.html">신고가 거래</a><a href="unsold.html">미분양 현황</a><a href="r/27.html">대구 실거래가 순위</a></p></section>',
+            '<a href="size.html">전국 84㎡ 시세 순위</a><a href="pyeong.html">평당가 순위</a><a href="volume.html">거래 많은 단지</a><a href="highs.html">신고가 거래</a><a href="unsold.html">미분양 현황</a><a href="r/27.html">대구 실거래가 순위</a></p></section>',
             '<section class="signal"><h2>지역별 기간 시세</h2><p class="sub">최근 2주일·1달·2달·3달 계약을 '
             '바로 앞 같은 길이 기간과 같은 단지·같은 면적끼리 비교했습니다.</p>'
             f"{period_charts(pres)}"
@@ -1922,6 +1928,21 @@ def build_pyeong_page(site, d, sname, last, stamp):
             '<a href="about.html">기준 안내</a></p>' + site.coupang)
     site.write("pyeong.html", f"전국 아파트 평당가(3.3㎡당) 순위 · 시도·시군구·단지 ({last:%Y.%m}) | 실거래가 리포트",
                desc, body, [("전국", "index.html"), ("3.3㎡당 시세 순위", None)])
+
+
+def build_volume_page(site, d, sname, last, stamp):
+    """전국 거래가 많은 아파트 단지 순위(최근 3개월)와 1년 전보다 거래가 늘어난 단지. 본문은 site_stats.volume_page."""
+    nm = lambda c: f"{SIDO_SHORT.get(c[:2], '')} {sname.get(c, c)}"  # noqa: E731
+    r = ST.volume_page(d, last, SIDO_SHORT, nm, lambda k, n: cx_name(k, n, ""), table, subnav, e, eok)
+    if not r:
+        return
+    (upper, lower), desc = r
+    body = (f'<h1>전국 거래 많은 아파트 단지 순위</h1><p class="stamp">{stamp}</p>' + upper + site.ad() + lower
+            + '<p class="sub">국토교통부 실거래가 신고 자료를 계약일 기준으로 센 값이며, 최근 계약은 신고기한(계약 후 30일) '
+            '전이라 늘어날 수 있습니다. 시세 예측이나 투자 권유가 아닙니다. <a href="about.html">기준 안내</a></p>'
+            + site.coupang)
+    site.write("volume.html", f"전국 거래 많은 아파트 단지 순위 · 거래량 상위 50 ({last:%Y.%m}) | 실거래가 리포트",
+               desc, body, [("전국", "index.html"), ("거래 많은 단지", None)])
 
 
 def build_highs_page(site, d, sname, last, stamp, top_n=50, min_sgg=30):

@@ -390,3 +390,111 @@ def pyeong_page(d: pd.DataFrame, last, sido_short, nm, link_cx, table, subnav, e
              + f'<h2 id="cx">3.3㎡당 중위 거래가가 높은 단지 {len(top)}</h2><p class="sub">최근 3개월 거래 {min_cx}건 이상 '
              f'단지 {len(cx):,}곳 중 상위 {len(top)}곳입니다.</p>' + cx_tbl)
     return (upper, lower), desc
+
+
+def volume_page(d: pd.DataFrame, last, sido_short, nm, link_cx, table, subnav, e, eok,
+                top_cx=50, top_up=30, min_up=10, bulk=10):
+    """전국 거래가 많은 아파트 단지 순위(최근 3개월)와 1년 전보다 거래가 많이 늘어난 단지.
+    d: 시군구코드·단지키·단지명·법정동·면적타입·거래금액_억·거래유형·계약일자(해제 제외, 최근 약 16개월).
+    직거래와 같은 단지 하루 bulk건 이상 묶음 거래는 빼고 센다.
+    증감 비교는 신고기한(계약 후 30일) 영향을 피하려고 최근 30일을 뺀 3개월과 1년 전 같은 3개월을 견준다.
+    돌려주는 값: ((광고 위 본문, 광고 아래 본문), 설명문) 또는 None."""
+    d = d[d["거래유형"] != "직거래"].copy()
+    # 같은 단지에서 하루에 bulk건 이상 계약된 거래는 일괄 매각 등으로 보고 뺀다(순위가 한 번의 묶음 거래로 정해지지 않게)
+    day_n = d.groupby(["단지키", "계약일자"])["단지명"].transform("size")
+    d["묶음"] = day_n >= bulk
+    d["시도"] = d["시군구코드"].str[:2]
+    n_bulk = int(d.loc[d["계약일자"] > last - pd.Timedelta(days=90), "묶음"].sum())
+    d = d[~d["묶음"]]
+    now = d[d["계약일자"] > last - pd.Timedelta(days=90)]
+    if len(now) < 1000:
+        return None
+    start = last - pd.Timedelta(days=89)
+
+    # 단지별 최근 3개월 거래 수와 대표 면적(가장 많이 거래된 면적) 중위 거래가
+    cnt = now.groupby("단지키").agg(단지명=("단지명", "first"), sgg=("시군구코드", "first"), 동=("법정동", "first"),
+                                   n=("단지명", "size"))
+    cnt = cnt.sort_values("n", ascending=False)
+    top = cnt.head(top_cx)
+    tq = now[now["단지키"].isin(top.index)]
+    main = tq.groupby("단지키")["면적타입"].agg(lambda x: int(x.value_counts().idxmax()))
+    med = tq.merge(main.rename("대표"), left_on="단지키", right_index=True)
+    med = med[med["면적타입"] == med["대표"]].groupby("단지키")["거래금액_억"].agg(["median", "size"])
+    rows = []
+    for i, (k, r) in enumerate(top.iterrows()):
+        m = med.loc[k] if k in med.index else None
+        price = f"{eok(m['median'])} <span class='muted'>({int(m['size'])}건)</span>" if m is not None and m["size"] >= 3 else "-"
+        rows.append((i + 1, link_cx(k, r.단지명), f'<a href="r/{r.sgg}.html">{e(nm(r.sgg))}</a> {e(r.동)}',
+                     f"<b>{int(r.n):,}건</b>", f"{main[k]}㎡", price))
+    cx_tbl = table(["순위", "단지", "지역", "3개월 거래", "대표 면적", "대표 면적 중위"], rows, "rank")
+
+    # 시도별 거래 수와 거래 최다 단지
+    srows = []
+    for c, short in sido_short.items():
+        s = now[now["시도"] == c]
+        if len(s) < 30:
+            continue
+        cs = cnt[cnt["sgg"].str[:2] == c]
+        k0 = cs.index[0]
+        srows.append((c, short, len(s), k0, cs.iloc[0]))
+    srows.sort(key=lambda x: -x[2])
+    sido_tbl = table(["시도", "3개월 거래", "전국 중 비중", "거래가 가장 많은 단지", "거래"], [
+        (f'<a href="r/{c}.html">{e(short)}</a>', f"{n:,}건", f"{n / len(now) * 100:.1f}%",
+         f'{link_cx(k0, r0.단지명)} <span class="muted">{e(nm(r0.sgg))}</span>', f"{int(r0.n):,}건")
+        for c, short, n, k0, r0 in srows])
+
+    # 1년 전 같은 기간보다 거래가 늘어난 단지(최근 30일 제외)
+    b_end = last - pd.Timedelta(days=30)
+    b_start = b_end - pd.Timedelta(days=89)
+    y_end, y_start = b_end - pd.DateOffset(years=1), b_start - pd.DateOffset(years=1)
+    cur = d[(d["계약일자"] >= b_start) & (d["계약일자"] <= b_end)]
+    old = d[(d["계약일자"] >= y_start) & (d["계약일자"] <= y_end)]
+    up_tbl, up_line = "", ""
+    if len(old) >= 1000 and len(cur) >= 1000:
+        a = cur.groupby("단지키").agg(단지명=("단지명", "first"), sgg=("시군구코드", "first"), n=("단지명", "size"))
+        a["o"] = old.groupby("단지키").size().reindex(a.index).fillna(0).astype(int)
+        a = a[a["n"] >= min_up]
+        a["inc"] = a["n"] - a["o"]
+        ups = a[a["inc"] > 0].sort_values(["inc", "n"], ascending=False).head(top_up)
+        if len(ups) >= 5:
+            up_tbl = table(["순위", "단지", "지역", "1년 전", "최근", "증가"], [
+                (i + 1, link_cx(k, r.단지명), f'<a href="r/{r.sgg}.html">{e(nm(r.sgg))}</a>', f"{int(r.o):,}건",
+                 f"<b>{int(r.n):,}건</b>", f"+{int(r.inc):,}건" + (f" ({r.n / r.o:.1f}배)" if r.o >= 5 else ""))
+                for i, (k, r) in enumerate(ups.iterrows())], "rank")
+            n_more = int((a["inc"] > 0).sum())
+            u0 = ups.iloc[0]
+            chg = (len(cur) / len(old) - 1) * 100
+            up_line = (f"{b_start:%Y.%m.%d}~{b_end:%Y.%m.%d} 전국 거래는 {len(cur):,}건으로 1년 전 같은 기간"
+                       f"({len(old):,}건)보다 {abs(chg):.1f}% {'많았' if chg >= 0 else '적었'}고, 이 기간 {min_up}건 이상 "
+                       f"거래된 단지 {len(a):,}곳 중 {n_more:,}곳은 1년 전보다 거래가 늘었습니다. 가장 많이 늘어난 곳은 "
+                       f"{e(nm(u0.sgg))} {e(u0.단지명)}({int(u0.o):,}건→{int(u0.n):,}건)입니다.")
+
+    # 요약 문단(실제 숫자)
+    t0 = top.iloc[0]
+    over = int((cnt["n"] >= 30).sum())
+    top_share = top["n"].sum() / len(now) * 100
+    n_sgg = top["sgg"].map(nm).value_counts()
+    hi = srows[0]
+    lead = [f"최근 3개월 전국 아파트 매매 거래는 <b>{len(now):,}건</b>(해제·직거래·하루 묶음 거래 제외), 거래된 단지는 "
+            f"{len(cnt):,}곳입니다.",
+            f"가장 많이 거래된 단지는 {e(nm(t0.sgg))} {e(t0.단지명)}(<b>{int(t0.n):,}건</b>)이고, 3개월에 30건 이상 거래된 "
+            f"단지는 {over:,}곳, 상위 {len(top)}곳이 전국 거래의 {top_share:.1f}%를 차지합니다.",
+            f"상위 {len(top)}곳이 가장 많은 시군구는 {e(n_sgg.index[0])}({n_sgg.iloc[0]}곳), 거래가 가장 많은 시도는 "
+            f"{e(hi[1])}({hi[2]:,}건)입니다."]
+    desc = (f"{last:%Y.%m.%d}까지 최근 3개월 전국 아파트 거래(직거래 제외) {len(now):,}건 중 거래가 많은 단지 순위 {len(top)}. "
+            f"1위 {nm(t0.sgg)} {t0.단지명} {int(t0.n):,}건. 시도별 거래 최다 단지"
+            + (", 1년 전보다 거래가 늘어난 단지." if up_tbl else "."))
+    upper = (subnav([("cx", "거래 많은 단지"), ("sido", "시도별"), ("up", "거래 늘어난 단지") if up_tbl else (None, None)])
+             + f'<p class="lead">계약일 {start:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 아파트 매매 거래를 단지별로 셌습니다. '
+             f'{" ".join(lead)}</p>')
+    lower = (f'<h2 id="cx">거래가 많은 아파트 단지 {len(top)}</h2><p class="sub">최근 3개월 거래 수 순입니다. 해제·직거래와, '
+             f'같은 단지에서 하루에 {bulk}건 이상 계약된 거래(일괄 매각 등, 이 기간 {n_bulk:,}건)는 뺐습니다. 대표 면적은 '
+             '이 기간 가장 많이 거래된 전용면적이며, 중위 거래가는 그 면적 거래가 3건 이상일 때만 적었습니다. 세대 수가 많은 대단지일수록 거래도 많으므로, 거래 수는 인기나 가격 방향을 뜻하지 '
+             '않습니다.</p>' + cx_tbl
+             + '<h2 id="sido">시도별 거래와 거래 최다 단지</h2><p class="sub">최근 3개월 거래 30건 이상인 시도를 거래 수 '
+             '순으로 놓았습니다.</p>' + sido_tbl
+             + (f'<h2 id="up">1년 전보다 거래가 늘어난 단지 {top_up}</h2><p class="sub">최근 30일은 신고가 덜 들어와 '
+                f'빼고, {b_start:%Y.%m.%d}~{b_end:%Y.%m.%d} 거래 수를 1년 전 같은 기간({y_start:%Y.%m.%d}~'
+                f'{y_end:%Y.%m.%d})과 견줬습니다. 이 기간 {min_up}건 이상 거래된 단지 중 늘어난 건수 순이며, 신축 단지의 '
+                f'입주 직후 거래처럼 1년 전엔 거래할 수 없던 경우도 포함됩니다. {up_line}</p>' + up_tbl if up_tbl else ""))
+    return (upper, lower), desc

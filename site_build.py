@@ -594,11 +594,33 @@ def subnav(items):
     return '<nav class="subnav">' + "".join(f'<a href="#{a}">{e(t)}</a>' for a, t in items if a) + "</nav>"
 
 
+# ───────────────────────── 전국 통계 페이지 서로 잇기 ─────────────────────────
+RELATED = "<!--K-RELATED-->"
+NAT_PAGES = {"stats.html": "월간 통계", "today.html": "오늘 공개 거래", "size.html": "84㎡·59㎡ 순위",
+             "pyeong.html": "3.3㎡당 시세 순위", "volume.html": "거래 많은 단지", "highs.html": "신고가 거래",
+             "unsold.html": "미분양 현황"}
+
+
+def nat_card_fact(path, desc):
+    """페이지 설명문(실제 숫자로 쓴 문장)에서 카드에 넣을 핵심 한 줄을 고른다. 알맞은 문장이 없으면 빈 값."""
+    parts = [x.strip().rstrip(".") for x in desc.split(". ") if x.strip()]
+    if not parts:
+        return ""
+    if path in ("size.html", "volume.html") and len(parts) > 1 and parts[1].startswith("1위"):
+        return ("84㎡ 중위 거래가 " if path == "size.html" else "최근 3개월 거래 수 ") + parts[1]
+    if path == "today.html":
+        m = re.match(r"(.*실거래 [\d,]+건)", parts[0])
+        return m.group(1) if m else ""
+    first = re.sub(r"^\d{4}\.\d{2}\.\d{2}까지 ", "", parts[0])
+    return first if re.search(r"\d", first) else ""
+
+
 # ───────────────────────── 페이지 틀 ─────────────────────────
 class Site:
     def __init__(self, out: Path, base_url: str):
         self.out, self.base_url = out, base_url.rstrip("/")
         self.pages = []
+        self.nat_cards = {}  # 전국 통계 페이지 경로 → 카드에 쓸 실제 숫자 한 줄(설명문에서 뽑음)
         g = lambda k: ads.conf(k)  # noqa: E731
         self.ga = ads.ga_head(g("GA_ID"))
         self.head_ads = self.ga + ("\n" if self.ga else "") + ads.adsense_head(g("ADSENSE_CLIENT"))
@@ -672,6 +694,28 @@ class Site:
         f.write_text(doc, encoding="utf-8")
         if index:
             self.pages.append(path)
+        if path in NAT_PAGES:
+            fact = nat_card_fact(path, desc)
+            if fact:
+                self.nat_cards[path] = fact
+
+    def related_nat(self):
+        """전국 통계 페이지 끝(쿠팡 배너 위) RELATED 자리에 '다른 전국 통계' 카드를 채운다.
+        카드 숫자는 각 페이지가 만들어진 뒤에야 알 수 있어 마지막에 파일을 고쳐 쓴다."""
+        for path in NAT_PAGES:
+            f = self.out / path
+            if not f.exists():
+                continue
+            doc = f.read_text(encoding="utf-8")
+            if RELATED not in doc:
+                continue
+            cards = "".join(
+                f'<a class="rcard" href="{p}"><div class="rc-top"><b>{e(NAT_PAGES[p])}</b></div>'
+                f'<div class="rc-foot">{e(fact)}</div></a>'
+                for p in NAT_PAGES if p != path and (fact := self.nat_cards.get(p)))
+            block = ('<section class="related" aria-labelledby="rel-h"><h2 id="rel-h">다른 전국 통계 보기</h2>'
+                     f'<div class="rgrid">{cards}</div></section>') if cards else ""
+            f.write_text(doc.replace(RELATED, block), encoding="utf-8")
 
     def side(self, path, up):
         """왼쪽 트리 메뉴: 시세 보기 / 지역별 시세(시도 ▸ 시군구) / 안내. 지금 보는 페이지와 그 시도를 펼쳐 둔다."""
@@ -730,6 +774,7 @@ class Site:
         return self.adfit
 
     def finish(self):
+        self.related_nat()
         lm = f"<lastmod>{self.lastmod}</lastmod>" if getattr(self, "lastmod", "") else ""
         urls = "".join(f"<url><loc>{self.url(p)}</loc>{lm}</url>" for p in self.pages)
         (self.out / "sitemap.xml").write_text(
@@ -1906,7 +1951,7 @@ def build_size_page(site, d, sname, last, stamp, top_n=50, min_n=3):
             '시도를 누르면 시군구별 비교를 볼 수 있습니다.</p>' + st + "".join(secs)
             + '<p class="sub">중위 거래가는 그 단지의 해당 면적대 거래를 금액순으로 세웠을 때 가운데 값입니다. 층·향·면적 '
             '차이를 보정하지 않았고, 최근 계약은 신고기한(계약 후 30일) 전이라 바뀔 수 있습니다. '
-            '<a href="about.html">기준 안내</a></p>' + site.coupang)
+            '<a href="about.html">기준 안내</a></p>' + RELATED + site.coupang)
     t84 = ranking(bands["84"]).iloc[0]
     desc = (f"{last:%Y.%m.%d}까지 최근 3개월 전국 전용 84㎡ 아파트 거래 {len(bands['84']):,}건의 단지별 중위 거래가 순위. "
             f"1위 {nm(t84.sgg)} {t84.단지명} {eok(t84.중위)}. 59㎡ 순위와 시도별 비교 포함.")
@@ -1925,7 +1970,7 @@ def build_pyeong_page(site, d, sname, last, stamp):
             + '<p class="sub">3.3㎡당 거래가는 거래금액을 전용면적(공급면적 아님)으로 나눈 뒤 3.3을 곱한 값이라, 공급면적 '
             '기준으로 흔히 쓰는 평당가보다 높게 나옵니다. 중위값은 거래를 금액순으로 세웠을 때 가운데 값이며 면적·층·연식을 '
             '보정하지 않았고, 최근 계약은 신고기한(계약 후 30일) 전이라 바뀔 수 있습니다. '
-            '<a href="about.html">기준 안내</a></p>' + site.coupang)
+            '<a href="about.html">기준 안내</a></p>' + RELATED + site.coupang)
     site.write("pyeong.html", f"전국 아파트 평당가(3.3㎡당) 순위 · 시도·시군구·단지 ({last:%Y.%m}) | 실거래가 리포트",
                desc, body, [("전국", "index.html"), ("3.3㎡당 시세 순위", None)])
 
@@ -1940,7 +1985,7 @@ def build_volume_page(site, d, sname, last, stamp):
     body = (f'<h1>전국 거래 많은 아파트 단지 순위</h1><p class="stamp">{stamp}</p>' + upper + site.ad() + lower
             + '<p class="sub">국토교통부 실거래가 신고 자료를 계약일 기준으로 센 값이며, 최근 계약은 신고기한(계약 후 30일) '
             '전이라 늘어날 수 있습니다. 시세 예측이나 투자 권유가 아닙니다. <a href="about.html">기준 안내</a></p>'
-            + site.coupang)
+            + RELATED + site.coupang)
     site.write("volume.html", f"전국 거래 많은 아파트 단지 순위 · 거래량 상위 50 ({last:%Y.%m}) | 실거래가 리포트",
                desc, body, [("전국", "index.html"), ("거래 많은 단지", None)])
 
@@ -2016,7 +2061,7 @@ def build_highs_page(site, d, sname, last, stamp, top_n=50, min_sgg=30):
             + '<p class="sub">신고가: 2023년 12월 이후 수집된 거래 안에서 같은 단지·같은 전용면적(㎡ 반올림)의 이전 날짜 '
             '최고가를 넘은 거래입니다. 이전 날짜 거래가 2건 이상 있을 때만 판단하며, 수집 기간 이전 거래는 보지 않으므로 '
             '\'역대 최고가\'와 다를 수 있습니다. 층·향을 보정하지 않았고, 최근 계약은 신고기한(계약 후 30일) 전이라 바뀔 수 '
-            '있습니다. <a href="about.html">기준 안내</a></p>' + site.coupang)
+            '있습니다. <a href="about.html">기준 안내</a></p>' + RELATED + site.coupang)
     desc = (f"{last:%Y.%m.%d}까지 최근 3개월 전국 아파트 거래 {n_all:,}건 중 신고가 {n_h:,}건"
             f"({share(n_h, n_all):.1f}%). 시도별 비중 1위 {hi['short']} {hi['sh']:.1f}%, 신고가 최다 "
             f"{nm(by_k.index[0])}. 금액이 큰 신고가 거래 {len(big)}건과 직전 최고가.")
@@ -2134,7 +2179,7 @@ def build_unsold_page(site, sname, stamp, top_n=30, chg_n=15):
             + table(["월", "전국 미분양", "전월 대비"], mrows) + "</details>"
             + '<p class="sub">출처: 국토교통부 「시·군·구별 미분양현황」(KOSIS 국가통계포털). 매달 말 기준이며 보통 다음 달 말에 '
             '공개됩니다. 구가 있는 시는 구별 값이 따로 없어 시 전체 값입니다. 실거래가 페이지의 아파트 거래와 집계 대상이 '
-            '다릅니다. <a href="about.html">기준 안내</a></p>' + site.coupang)
+            '다릅니다. <a href="about.html">기준 안내</a></p>' + RELATED + site.coupang)
     desc = (f"{m:%Y년 %-m월} 말 전국 미분양 주택 {n0:,.0f}호(전월 대비 {n0 - n1:+,.0f}호, 1년 전 대비 "
             f"{(n0 - n12) / n12 * 100:+.0f}%). 시도 1위 {hi['short']} {hi['v']:,.0f}호, 시군구 1위 {t1.plain} {t1.v:,.0f}호. "
             "시도·시군구별 순위와 1년 변화, 월별 추이.")
@@ -2192,7 +2237,7 @@ def build_stats_page(site, nat_m, sido_month, sgg_month, m, last, gen, stamp):
             "<div class='two'><div><h3>오른 곳</h3>" + sgg_tbl(idx_up, "지수_전월") + "</div><div><h3>내린 곳</h3>"
             + sgg_tbl(idx_dn, "지수_전월") + "</div></div>",
             latest_report_card(),
-            site.coupang]
+            RELATED, site.coupang]
     nat = nat_m.loc[m]
     desc = (f"{m:%Y년 %-m월} 전국 아파트 매매 {int(nat['거래량']):,}건(전월 대비 {pct(nat['거래량_전월'], 0)}, "
             f"전년 동월 대비 {pct(nat['거래량_전년'], 0)}). 시도·시군구별 거래량과 중위 거래가, 가격지수 변동을 "
@@ -2251,7 +2296,7 @@ def build_today_page(site, fresh, by_sido, counts, gen, last):
         desc = "최근 계약된 전국 아파트 매매 실거래를 시도·시군구별 최고가로 정리했습니다. 매일 새벽 갱신."
     body = (f'<h1>오늘 공개된 아파트 실거래가</h1><p class="sub">아파트 매매는 계약 후 30일 안에 신고하고, '
             "신고된 거래는 국토교통부 실거래가 자료로 공개됩니다. 신고일은 공개되지 않아, 매일 새벽 갱신 때 처음 나타난 거래를 '새로 공개된 거래'로 "
-            "셉니다.</p>" + "".join(parts) + site.coupang)
+            "셉니다.</p>" + "".join(parts) + RELATED + site.coupang)
     site.write("today.html", title, desc, body, [("전국", "index.html"), ("오늘 공개 거래", None)])
 
 

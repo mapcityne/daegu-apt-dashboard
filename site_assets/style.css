@@ -332,3 +332,8 @@ td .muted { color: var(--muted); font-size: .82em; font-weight: 400; }
 .report-link .rl-t { margin: .35rem 0 .4rem; font-family: "Noto Serif KR", serif; font-size: 1.12rem; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
 .report-link .rl-t a { color: var(--ink); }
 .report-link .rl-s { color: var(--text); font-size: .88rem; }
+
+/* 전국 통계 페이지 끝 '다른 전국 통계 보기' */
+.related { margin: 2.2rem 0 1.4rem; }
+.related .rgrid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.related .rc-foot { margin-top: .45rem; padding-top: .45rem; }

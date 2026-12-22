@@ -1135,6 +1135,60 @@ def sgg_highs_section(h3, sgg_nm, sido_short, sido_sh, last, min_n=30, min_k=3, 
             "'역대 최고가'와 다를 수 있습니다.</p>")
 
 
+def sido_highs_section(h3, subs, short, last, has_high, min_n=30, min_k=3, min_sgg=10, show=10):
+    """시도 페이지: 최근 3개월 시군구별 신고가 건수·비중과 시도 안 금액이 큰 신고가 거래.
+    h3 = 그 시도의 mark_new_highs 결과 중 최근 3개월(해제·직거래 제외). has_high = #high 섹션이 있는 시군구 코드."""
+    n, h = len(h3), h3[h3["신고가"]]
+    k = len(h)
+    if n < min_n or k < min_k:
+        return ""
+    sh = k / n * 100
+    start = last - pd.Timedelta(days=89)
+    nm = subs.set_index("sggcd")["sggnm"]
+    g = h3.groupby("시군구코드").agg(n=("신고가", "size"), k=("신고가", "sum"))
+    g = g[g.index.isin(nm.index)]
+    g["sh"] = g["k"] / g["n"] * 100
+    g = g.sort_values(["k", "sh"], ascending=False)
+    top_px = h.sort_values(["거래금액", "계약일자"], ascending=[False, True]).drop_duplicates("시군구코드").set_index("시군구코드")
+
+    def sgg(c):
+        href = f"{c}.html#high" if c in has_high else f"{c}.html"
+        return f'<a href="{href}">{e(nm[c])}</a>'
+    rows = []
+    for c, r in g.iterrows():
+        t = top_px.loc[c] if c in top_px.index else None
+        rows.append((sgg(c), f"{int(r.n):,}건", f"<b>{int(r.k):,}건</b>",
+                     f"{r.sh:.1f}%" if r.n >= min_sgg else "-",
+                     cx_name(t.단지키, t.단지명) if t is not None else "-",
+                     eok(t.거래금액 / 1e4) if t is not None else "-"))
+    lead = (f"계약일 {start:%Y.%m.%d}~{last:%Y.%m.%d} {e(short)} 거래 {n:,}건 중 <b>{k:,}건({sh:.1f}%)</b>이 "
+            "같은 단지·같은 면적의 이전 최고가를 넘었습니다.")
+    gg = g[g["n"] >= min_n]
+    if len(g) >= 2 and g.iloc[0].k > 0:
+        c0 = g.index[0]
+        lead += f" 신고가가 가장 많이 나온 시군구는 {e(nm[c0])}({int(g.iloc[0].k):,}건)"
+        if len(gg) >= 2:
+            hi, lo = gg.sort_values("sh").iloc[-1], gg.sort_values("sh").iloc[0]
+            lead += (f"이고, 거래 {min_n}건 이상인 곳 중 비중이 가장 높은 곳은 {e(nm[hi.name])}({hi.sh:.1f}%), "
+                     f"가장 낮은 곳은 {e(nm[lo.name])}({lo.sh:.1f}%)입니다.")
+        else:
+            lead += "입니다."
+    big = h.sort_values(["거래금액", "계약일자"], ascending=[False, True]).head(show)
+    brows = [(i + 1, cx_name(r.단지키, r.단지명), e(nm.get(r.시군구코드, "")), f"{r.전용면적:.0f}㎡",
+              f"<b>{eok(r.거래금액 / 1e4)}</b>", eok(r.직전최고가 / 1e4), f"+{eok((r.거래금액 - r.직전최고가) / 1e4)}",
+              f"{r.계약일자:%m.%d}") for i, r in enumerate(big.itertuples())]
+    head = ["시군구", "거래", "신고가", "비중", "가장 비싼 신고가 단지", "거래가"]
+    tbl = table(head, rows[:12])
+    if len(rows) > 12:
+        tbl += f"<details><summary>나머지 {len(rows) - 12}곳 보기</summary>" + table(head, rows[12:]) + "</details>"
+    return (f"<h2 id='high'>{e(short)} 최근 3개월 신고가 거래</h2><p class='sub'>{lead} 시군구 이름을 누르면 그 지역 "
+            f'신고가 거래를 볼 수 있습니다. <a href="../highs.html">전국 신고가 보기</a></p>' + tbl
+            + f"<h3>{e(short)}에서 금액이 큰 신고가 거래 {len(big)}건</h3>"
+            + table(["순위", "단지", "시군구", "전용", "거래가", "직전 최고", "차이", "계약일"], brows, "rank")
+            + f"<p class='sub'>해제·직거래 제외. 비중은 거래 {min_sgg}건 이상인 시군구만 표시합니다. 신고가는 2023년 12월 이후 "
+            "수집된 거래 안에서 판단하며(이전 날짜 거래 2건 이상일 때), '역대 최고가'와 다를 수 있습니다.</p>")
+
+
 def load_unsold():
     """KOSIS 시·군·구별 미분양(data 브랜치 ext_unsold.parquet) → (코드×월 표, 시 전체 값인 구 코드 집합)."""
     f = OUT_DIR / "ext_unsold.parquet"
@@ -1633,7 +1687,7 @@ def main():
         sib["nm"] = sib["코드"].map(sname)
         sib = sib.dropna(subset=["nm"]).sort_values("코드")
         # ── 시군구 페이지
-        firsts = []
+        firsts, has_high = [], set()
         for _, rg in subs.iterrows():
             code = rg["sggcd"]
             ss = row(code)
@@ -1668,6 +1722,8 @@ def main():
             hsec = sgg_highs_section(h3_g.get(code, h3.iloc[0:0]), rg["sggnm"], short, h3_sh, last)
             body.append(hsec)
             nav.append(("high", "신고가") if hsec else (None, None))
+            if hsec:
+                has_high.add(code)
             dsec = dong_section(dong_g.get(code, dong_all.iloc[0:0]), rg["sggnm"], ref)
             body.append(dsec)
             nav.append(("dong", "동네별 시세") if dsec else (None, None))
@@ -1733,6 +1789,10 @@ def main():
         body.append(ssz)
         if ssz:
             nav.append(("size", "면적별 시세"))
+        shs = sido_highs_section(h3, subs, short, last, has_high)
+        body.append(shs)
+        if shs:
+            nav.append(("high", "신고가"))
         mon = monthly_section(short, sido_month[sido], last, gen)
         body.append(mon)
         if mon:
@@ -1755,7 +1815,7 @@ def main():
         body.append(site.coupang)
         site.write(f"r/{sido}.html", f"{short} 아파트 실거래가 순위와 시군구별 시세 | 실거래가 리포트",
                    page_desc(short, s, firsts[0][2] if firsts else None, len(recent), ref,
-                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + "와 가격 흐름, 많이 오른 아파트" + (", 아파트 준공 실적" if csec else "") + (", 시군구별 인구 이동·미분양" if psec else ""), firsts[0][1] if firsts else ""),
+                             "시군구별 1위 거래" + (", 84㎡·59㎡ 시군구별 시세" if ssz else "") + (", 시군구별 신고가 거래" if shs else "") + "와 가격 흐름, 많이 오른 아파트" + (", 아파트 준공 실적" if csec else "") + (", 시군구별 인구 이동·미분양" if psec else ""), firsts[0][1] if firsts else ""),
                    "".join(body), [("전국", "index.html"), (short, None)])
         sido_rows.append((sido, short, s))
         print(f"{short}: 시군구 {len(subs)}쪽", flush=True)

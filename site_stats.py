@@ -498,3 +498,99 @@ def volume_page(d: pd.DataFrame, last, sido_short, nm, link_cx, table, subnav, e
                 f'{y_end:%Y.%m.%d})과 견줬습니다. 이 기간 {min_up}건 이상 거래된 단지 중 늘어난 건수 순이며, 신축 단지의 '
                 f'입주 직후 거래처럼 1년 전엔 거래할 수 없던 경우도 포함됩니다. {up_line}</p>' + up_tbl if up_tbl else ""))
     return (upper, lower), desc
+
+
+def change_page(pc: pd.DataFrame, last, sido_short, nm, link_cx, table, subnav, e, eok,
+                min_sgg=30, min_list=3, top_n=30, show_sgg=15):
+    """전국 같은 단지·같은 면적의 최근 3개월 vs 1년 전 같은 3개월 중위 거래가 비교: 오른 곳·내린 곳 분포.
+    pc: 시도별 load_sido의 pc를 이은 것(최근·1년전 각 2건 이상). 시군구코드·평형키·단지명·면적타입·시군구·법정동·
+    최근·1년전·최근_건수·1년전_건수·1년전대비.
+    목록(많이 오른/내린 곳)은 거래 몇 건의 층·향 차이로 튀지 않게 두 시점 모두 min_list건 이상만.
+    돌려주는 값: ((광고 위 본문, 광고 아래 본문), 설명문) 또는 None."""
+    pc = pc.dropna(subset=["1년전대비"]).copy()
+    if len(pc) < 500:
+        return None
+    pc["시도"] = pc["시군구코드"].str[:2]
+    v = pc["1년전대비"]
+    pc["up"], pc["dn"] = v >= 1, v <= -1
+    n, up, dn = len(pc), int(pc["up"].sum()), int(pc["dn"].sum())
+    med = float(v.median())
+    pct = lambda a, b: f"{a / b * 100:.0f}%"  # noqa: E731
+
+    def agg(g):
+        return g.agg(n=("1년전대비", "size"), up=("up", "sum"), dn=("dn", "sum"), m=("1년전대비", "median"))
+
+    # 시도별
+    s = agg(pc.groupby("시도"))
+    srows = sorted([(c, short, s.loc[c]) for c, short in sido_short.items() if c in s.index and s.loc[c, "n"] >= 20],
+                   key=lambda r: -r[2]["m"])
+    if len(srows) < 2:
+        return None
+    sido_tbl = table(["시도", "비교한 곳", "1% 넘게 오른 곳", "1% 넘게 내린 곳", "변동률 중위값"], [
+        (f'<a href="r/{c}.html">{e(short)}</a>', f"{int(r.n):,}", f"{int(r.up):,} ({pct(r.up, r.n)})",
+         f"{int(r.dn):,} ({pct(r.dn, r.n)})", f'<b class="{"up" if r.m >= 1 else "down" if r.m <= -1 else ""}">{r.m:+.1f}%</b>')
+        for c, short, r in srows])
+    rise_sd = [x for x in srows if x[2]["up"] > x[2]["dn"]]
+
+    # 시군구별(비교 min_sgg곳 이상)
+    g = agg(pc.groupby("시군구코드"))
+    g = g[g["n"] >= min_sgg].sort_values("m", ascending=False)
+    sgg_html, sgg_line = "", ""
+    if len(g) >= 10:
+        def sgg_tbl(sub):
+            return table(["시군구", "비교한 곳", "오른 곳 비중", "내린 곳 비중", "변동률 중위값"], [
+                (f'<a href="r/{c}.html">{e(nm(c))}</a>', f"{int(r.n):,}", pct(r.up, r.n), pct(r.dn, r.n),
+                 f'<b class="{"up" if r.m >= 1 else "down" if r.m <= -1 else ""}">{r.m:+.1f}%</b>')
+                for c, r in sub.iterrows()])
+        k = min(show_sgg, len(g) // 2)
+        n_up_sgg = int((g["m"] >= 1).sum())
+        n_dn_sgg = int((g["m"] <= -1).sum())
+        sgg_line = (f"비교한 곳이 {min_sgg}곳 이상인 시군구 {len(g)}곳 중 변동률 중위값이 +1% 넘는 곳은 {n_up_sgg}곳, "
+                    f"-1% 밑인 곳은 {n_dn_sgg}곳입니다. 가장 높은 곳은 {e(nm(g.index[0]))}({g['m'].iloc[0]:+.1f}%), "
+                    f"가장 낮은 곳은 {e(nm(g.index[-1]))}({g['m'].iloc[-1]:+.1f}%)입니다.")
+        sgg_html = (f'<h2 id="sgg">시군구별: 오른 곳·내린 곳</h2><p class="sub">{sgg_line}</p>'
+                    f'<h3>변동률 중위값이 높은 시군구 {k}</h3>' + sgg_tbl(g.head(k))
+                    + f'<h3>변동률 중위값이 낮은 시군구 {k}</h3>' + sgg_tbl(g.tail(k).iloc[::-1]))
+
+    # 많이 오른·내린 단지(두 시점 모두 min_list건 이상)
+    lst = pc[(pc["최근_건수"] >= min_list) & (pc["1년전_건수"] >= min_list)]
+
+    def cx_tbl(sub, cls):
+        return table(["순위", "단지", "변동", "최근", "1년 전", "지역"], [
+            (i + 1, link_cx(r["평형키"].split("#")[0], r["단지명"]) + f" {e(str(r['면적타입']))}㎡",
+             f'<b class="{cls}">{r["1년전대비"]:+.1f}%</b>',
+             f"{eok(r['최근'])} <span class='muted'>({int(r['최근_건수'])}건)</span>",
+             f"{eok(r['1년전'])} <span class='muted'>({int(r['1년전_건수'])}건)</span>",
+             f'<a href="r/{r["시군구코드"]}.html">{e(nm(r["시군구코드"]))}</a> {e(str(r["법정동"]))}')
+            for i, (_, r) in enumerate(sub.iterrows())], "rank")
+    ups = lst[lst["up"]].nlargest(top_n, "1년전대비")
+    dns = lst[lst["dn"]].nsmallest(top_n, "1년전대비")
+    if len(ups) < 5 or len(dns) < 5:
+        return None
+    u0, d0 = ups.iloc[0], dns.iloc[0]
+    hi, lo = srows[0], srows[-1]
+    lead = [f"1년 전과 비교할 수 있는 전국 아파트 단지·면적 <b>{n:,}개</b> 중 1% 넘게 오른 곳은 <b>{up:,}개({pct(up, n)})</b>, "
+            f"1% 넘게 내린 곳은 <b>{dn:,}개({pct(dn, n)})</b>, 거의 그대로(±1% 안)인 곳은 {n - up - dn:,}개이고, "
+            f"변동률 중위값은 {med:+.1f}%입니다.",
+            f"시도별 변동률 중위값은 {e(hi[1])}{_ig(hi[1])} {hi[2]['m']:+.1f}%로 가장 높고 {e(lo[1])}{_ig(lo[1])} "
+            f"{lo[2]['m']:+.1f}%로 가장 낮으며, 오른 곳이 내린 곳보다 많은 시도는 {len(srows)}곳 중 {len(rise_sd)}곳입니다."]
+    start = last - pd.Timedelta(days=89)
+    desc = (f"{last:%Y.%m.%d}까지 최근 3개월 전국 아파트 단지·면적 {n:,}개를 1년 전과 비교하면 1% 넘게 오른 곳 {pct(up, n)}, "
+            f"내린 곳 {pct(dn, n)}, 변동률 중위값 {med:+.1f}%. 시도·시군구별 오른 곳·내린 곳 비중, "
+            f"1년 전보다 많이 오른 아파트·많이 내린 아파트 순위 {top_n}.")
+    upper = (subnav([("sido", "시도별"), ("sgg", "시군구별") if sgg_html else (None, None), ("up", "많이 오른 아파트"),
+                     ("down", "많이 내린 아파트")])
+             + f'<p class="lead">계약일 {start:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월과 1년 전 같은 3개월의 중위 거래가를 '
+             f'같은 단지·같은 전용면적끼리 견줬습니다(두 시점 모두 거래 2건 이상, 해제·직거래 제외). {" ".join(lead)}</p>')
+    lower = (f'<h2 id="sido">시도별: 오른 곳·내린 곳</h2><p class="sub">비교한 단지·면적이 20개 이상인 시도를 변동률 '
+             '중위값 순으로 놓았습니다. 중위값은 비교한 곳의 변동률을 줄 세웠을 때 가운데 값입니다. 시도 페이지의 가격지수와는 '
+             '계산 방식이 달라 숫자가 다를 수 있습니다.</p>' + sido_tbl + sgg_html
+             + f'<h2 id="up">1년 전보다 많이 오른 아파트 {len(ups)}</h2><p class="sub">순위의 흔들림을 줄이려고 두 시점 모두 '
+             f'거래가 {min_list}건 이상인 곳만 넣었습니다. 1위는 {e(nm(u0["시군구코드"]))} {e(u0["단지명"])} '
+             f'{e(str(u0["면적타입"]))}㎡({eok(u0["1년전"])} → {eok(u0["최근"])}, {u0["1년전대비"]:+.1f}%)입니다.</p>'
+             + cx_tbl(ups, "up")
+             + f'<h2 id="down">1년 전보다 많이 내린 아파트 {len(dns)}</h2><p class="sub">같은 기준입니다. 가장 많이 내린 곳은 '
+             f'{e(nm(d0["시군구코드"]))} {e(d0["단지명"])} {e(str(d0["면적타입"]))}㎡({eok(d0["1년전"])} → '
+             f'{eok(d0["최근"])}, {d0["1년전대비"]:+.1f}%)입니다. 거래 몇 건의 중위값이라 층·향·수리 상태 차이로 크게 '
+             '움직일 수 있습니다.</p>' + cx_tbl(dns, "down"))
+    return (upper, lower), desc

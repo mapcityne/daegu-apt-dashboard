@@ -12,3 +12,10 @@ CREATE TABLE IF NOT EXISTS hits (
 );
 CREATE INDEX IF NOT EXISTS hits_ts ON hits (ts);
 CREATE INDEX IF NOT EXISTS hits_ip_ts ON hits (ip, ts);
+
+-- IP별 메모(추정 이름). 관리자 화면에서 IP를 눌러 입력
+CREATE TABLE IF NOT EXISTS ip_notes (
+  ip      TEXT PRIMARY KEY,
+  name    TEXT NOT NULL,
+  updated INTEGER NOT NULL
+);

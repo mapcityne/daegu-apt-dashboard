@@ -2,6 +2,7 @@
 //
 //   POST /e       사이트가 보내는 기록(페이지 열람·메뉴 클릭). IP·시각은 여기서 서버가 기록한다.
 //   GET  /admin   운영자 전용 화면 (HTTP 기본 인증: 아이디 adm, 비밀번호 = ADMIN_PASSWORD)
+//   POST /admin/note  IP별 메모(추정 이름) 저장·삭제 (같은 인증)
 //   매일 1회      1년 지난 기록 자동 삭제 (개인정보처리방침의 보관 기간)
 //
 // 설정(Cloudflare 대시보드 > Workers > 이 Worker > Settings)
@@ -17,12 +18,13 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === "/e") return collect(req, env);
-    if (url.pathname === "/admin" || url.pathname === "/admin.csv") {
+    if (url.pathname === "/admin" || url.pathname === "/admin.csv" || url.pathname === "/admin/note") {
       if (!authorized(req, env)) {
         return new Response("로그인이 필요합니다.", {
           status: 401, headers: { "WWW-Authenticate": 'Basic realm="k-apts admin", charset="UTF-8"' } });
       }
-      return url.pathname === "/admin.csv" ? csv(url, env) : admin(url, env);
+      if (url.pathname === "/admin/note") return note(req, url, env);
+      return url.pathname === "/admin.csv" ? csv(url, env) : admin(req, url, env);
     }
     return new Response("not found", { status: 404 });
   },
@@ -89,8 +91,31 @@ function filters(url) {
   return { today, from, to, ip, kind, where, args };
 }
 
-async function admin(url, env) {
+// ───────────── IP 메모 ─────────────
+async function notes(env) {
+  const { results } = await env.DB.prepare("SELECT ip, name FROM ip_notes").all();
+  return Object.fromEntries(results.map((r) => [r.ip, r.name]));
+}
+async function note(req, url, env) {
+  // 다른 사이트에서 몰래 보내는 요청 차단: 이 관리자 화면에서 보낸 것만 받음
+  if (req.method !== "POST" || req.headers.get("Origin") !== url.origin) return new Response("bad request", { status: 400 });
+  const fd = await req.formData();
+  const ip = String(fd.get("ip") || "").trim().slice(0, 64);
+  const name = String(fd.get("name") || "").trim().slice(0, 40);
+  if (!ip) return new Response("bad request", { status: 400 });
+  if (name) await env.DB.prepare("INSERT INTO ip_notes (ip, name, updated) VALUES (?,?,?) ON CONFLICT(ip) DO UPDATE SET name=excluded.name, updated=excluded.updated").bind(ip, name, Date.now()).run();
+  else await env.DB.prepare("DELETE FROM ip_notes WHERE ip = ?").bind(ip).run();
+  const back = String(fd.get("back") || "");
+  return new Response(null, { status: 303, headers: { Location: back.startsWith("/admin?") ? back : "/admin" } });
+}
+
+async function admin(req, url, env) {
   const f = filters(url);
+  const nm = await notes(env);
+  const me = req.headers.get("CF-Connecting-IP") || "";
+  const back = "/admin" + (url.search || "?");
+  // IP 칸: IP를 누르면 이름 메모 입력, 메모는 IP 옆에 표시, 🔍는 그 IP 기록만 보기
+  const ipCell = (ip) => `<a href="#" class="ip" data-ip="${esc(ip)}" data-n="${esc(nm[ip] || "")}" title="눌러서 이름 메모">${esc(ip)}</a>${nm[ip] ? ` <b class="nm">${esc(nm[ip])}</b>` : ""} <a class="f" href="${qs({ ip })}" title="이 IP 기록만 보기">🔍</a>`;
   const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
   const [sum, rows, menus, pages, ips] = await env.DB.batch([
     q(`SELECT SUM(kind='view') v, SUM(kind='click') c, COUNT(DISTINCT ip) u FROM hits WHERE ${f.where}`, ...f.args),
@@ -115,34 +140,41 @@ button,.b{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:7
 .g{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
 .t{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%}
 th,td{padding:6px 10px;border-bottom:1px solid #EEF1F6;text-align:left;white-space:nowrap;font-size:13px}th{color:var(--mut);font-weight:600;background:#FAFBFD}
+.nm{color:#1F7A4D;background:#E8F5EE;border-radius:6px;padding:1px 6px;font-size:12px}.f{text-decoration:none;font-size:11px}.me{background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 12px;margin:10px 0;font-size:13px}
 td.l{white-space:normal;max-width:360px;word-break:break-all}a{color:var(--blue)}.c{color:#B8423A}.mut{color:var(--mut)}
 </style></head><body><div class="w"><h1>k-apts 접속 기록 <span class="mut" style="font-size:13px;font-weight:400">(시각은 한국 시간, 1년 지나면 자동 삭제)</span></h1>
 <form><label>시작일<input type="date" name="from" value="${f.from}"></label><label>종료일<input type="date" name="to" value="${f.to}"></label>
 <label>IP<input name="ip" value="${esc(f.ip)}" placeholder="전체"></label>
 <label>종류<select name="kind"><option value="">전체</option><option value="view"${f.kind === "view" ? " selected" : ""}>페이지 열람</option><option value="click"${f.kind === "click" ? " selected" : ""}>메뉴 클릭</option></select></label>
 <button>보기</button><a class="b" href="${qs({ from: f.today, to: f.today, ip: "", kind: "" })}">오늘</a><a class="b" href="/admin.csv${qs({})}">CSV 받기</a></form>
+<div class="me">지금 이 화면을 연 IP: ${ipCell(me)} ${nm[me] ? "" : '<span class="mut">← IP를 눌러 "나"처럼 이름을 남겨 두면 기록에서 구분됩니다.</span>'}</div>
 <div class="k"><div><b>${s.u || 0}</b><span>접속 IP 수</span></div><div><b>${s.v || 0}</b><span>페이지 열람</span></div><div><b>${s.c || 0}</b><span>메뉴·링크 클릭</span></div></div>
 <div class="g"><div><h2>많이 누른 메뉴</h2>${tbl(["위치", "메뉴", "횟수"], menus.results.map((r) =>
     `<tr><td>${esc(r.section)}</td><td class="l">${esc(r.label)} <span class="mut">${esc(r.target)}</span></td><td>${r.n}</td></tr>`).join(""))}</div>
 <div><h2>많이 본 페이지</h2>${tbl(["페이지", "열람", "IP"], pages.results.map((r) =>
     `<tr><td class="l">${esc(r.page)}</td><td>${r.n}</td><td>${r.u}</td></tr>`).join(""))}</div>
 <div><h2>접속 많은 IP</h2>${tbl(["IP", "기록", "처음", "마지막"], ips.results.map((r) =>
-    `<tr><td><a href="${qs({ ip: r.ip })}">${esc(r.ip)}</a></td><td>${r.n}</td><td>${fmt(r.a).slice(5, 16)}</td><td>${fmt(r.b).slice(5, 16)}</td></tr>`).join(""))}</div></div>
+    `<tr><td>${ipCell(r.ip)}</td><td>${r.n}</td><td>${fmt(r.a).slice(5, 16)}</td><td>${fmt(r.b).slice(5, 16)}</td></tr>`).join(""))}</div></div>
 <h2>접속 기록 (최근 500건)</h2>${tbl(["일시", "IP", "종류", "페이지", "누른 메뉴", "이동한 곳 / 들어온 곳"], rows.results.map((r) =>
-    `<tr><td>${fmt(r.ts)}</td><td><a href="${qs({ ip: r.ip })}">${esc(r.ip)}</a></td><td>${r.kind === "click" ? '<span class="c">클릭</span>' : "열람"}</td>
+    `<tr><td>${fmt(r.ts)}</td><td>${ipCell(r.ip)}</td><td>${r.kind === "click" ? '<span class="c">클릭</span>' : "열람"}</td>
 <td class="l">${esc(r.page)}</td><td class="l">${r.kind === "click" ? esc((r.section ? r.section + " › " : "") + r.label) : ""}</td>
 <td class="l mut">${esc(r.kind === "click" ? r.target : r.referrer)}</td></tr>`).join(""))}
+<form id="nf" method="post" action="/admin/note" style="display:none"><input name="ip"><input name="name"><input name="back" value="${esc(back)}"></form>
+<script>document.addEventListener("click",function(e){var a=e.target.closest("a.ip");if(!a)return;e.preventDefault();
+var v=prompt(a.dataset.ip+" 의 이름(추정) 메모\\n비워 두고 확인하면 메모 삭제",a.dataset.n);if(v===null)return;
+var f=document.getElementById("nf");f.ip.value=a.dataset.ip;f.name.value=v;f.submit();});</script>
 </div></body></html>`;
   return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
 }
 
 async function csv(url, env) {
   const f = filters(url);
+  const nm = await notes(env);
   const { results } = await env.DB.prepare(
     `SELECT ts, ip, kind, page, section, label, target, referrer FROM hits WHERE ${f.where} ORDER BY ts LIMIT 50000`).bind(...f.args).all();
   const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["일시", "IP", "종류", "페이지", "위치", "메뉴", "이동한 곳", "들어온 곳"].join(",")]
-    .concat(results.map((r) => [fmt(r.ts), r.ip, r.kind === "click" ? "클릭" : "열람", r.page, r.section, r.label, r.target, r.referrer].map(cell).join(",")));
+  const lines = [["일시", "IP", "이름(메모)", "종류", "페이지", "위치", "메뉴", "이동한 곳", "들어온 곳"].join(",")]
+    .concat(results.map((r) => [fmt(r.ts), r.ip, nm[r.ip] || "", r.kind === "click" ? "클릭" : "열람", r.page, r.section, r.label, r.target, r.referrer].map(cell).join(",")));
   return new Response("\uFEFF" + lines.join("\n"), { headers: {
     "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="k-apts-log-${f.from}_${f.to}.csv"`, "Cache-Control": "no-store" } });
 }

@@ -194,7 +194,6 @@ def build_page(site, P, sido_short, sname, related="", coupang=""):
                 f"<a href='stats.html'>월간 통계</a>에서 볼 수 있습니다. {SRC}</p>" + related + coupang)
     desc = (f"한국부동산원 {w:%Y년 %-m월 %-d일} 기준 전국 아파트 매매가격 지난주 대비 "
             + (f"{round(c0['주간'], 2):+.2f}%. " if round(c0["주간"], 2) else "보합. ")
-            + "
             + (f"시도 1위 {hi[2]} {round(hi[0], 2):+.2f}%. " if hi else "")
             + "시도·시군구별 주간 변동률과 많이 오른 곳·내린 곳, 1년 추이.")
     site.write("weekly.html", f"주간 아파트 시세 동향 · 시도·시군구별 ({w:%Y.%m.%d}) | 실거래가 리포트", desc,

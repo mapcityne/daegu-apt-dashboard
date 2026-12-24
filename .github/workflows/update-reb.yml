@@ -1,0 +1,46 @@
+# 한국부동산원 주간 아파트 매매가격지수만 따로 갱신 → data 브랜치에 추가 → 사이트 다시 생성
+# 부동산원은 매주 목요일 오후에 발표한다. 매일 밤 update-data도 같은 수집(reb.py)을 함께 돌린다.
+# 필요한 Secret: REB_API_KEY (한국부동산원 R-ONE Open API 인증키)
+name: update-reb
+
+on:
+  schedule:
+    - cron: "23 7 * * 4"    # 목요일 16:23 (KST)
+    - cron: "37 1 * * 5"    # 금요일 10:37 (KST), 목요일 발표가 늦을 때 대비
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-branch
+  cancel-in-progress: false
+
+jobs:
+  reb:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: data
+          path: data/out
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-collect.txt
+      - name: 주간 시세 수집
+        env:
+          REB_API_KEY: ${{ secrets.REB_API_KEY }}
+        run: python -u reb.py
+      - name: data 브랜치에 추가
+        run: |
+          cd data/out
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ext_reb_weekly.parquet
+          if git diff --cached --quiet; then echo "변경 없음"; exit 0; fi
+          git commit -q -m "reb: $(date -u +%Y-%m-%dT%H:%MZ)"
+          git push -q origin HEAD:data

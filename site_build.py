@@ -19,6 +19,7 @@ import pandas as pd
 import ads
 import analysis as A
 import briefing as B
+import reb_site as REB
 import site_stats as ST
 from common import OUT_DIR, enrich
 from regions import SIDO_SHORT, regions
@@ -598,7 +599,7 @@ def subnav(items):
 RELATED = "<!--K-RELATED-->"
 NAT_PAGES = {"stats.html": "월간 통계", "today.html": "오늘 공개 거래", "size.html": "84㎡·59㎡ 순위",
              "pyeong.html": "3.3㎡당 시세 순위", "volume.html": "거래 많은 단지", "highs.html": "신고가 거래",
-             "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황"}
+             "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황", "weekly.html": "주간 시세 동향"}
 
 
 def nat_card_fact(path, desc):
@@ -681,7 +682,7 @@ class Site:
 <footer class="foot"><div class="shell">
 <div class="brand">{MARK}<span>실거래가 리포트</span></div>
 <p>국토교통부 아파트 매매 실거래가를 매일 새벽 받아 전국 시군구의 가격 흐름을 계산합니다.</p>
-<p>실거래가: 국토교통부(공공데이터포털). 미분양·주택 준공: 국토교통부, 인구 이동: 국가데이터처(KOSIS).
+<p>실거래가: 국토교통부(공공데이터포털). 미분양·주택 준공: 국토교통부, 인구 이동: 국가데이터처(KOSIS). 주간 시세 동향: 한국부동산원(R-ONE).
 행정구역 경계: 통계청 SGIS, vuski/admdongkor(CC BY 4.0).</p>
 <p>통계 분석에 AI를 활용했습니다. 이 사이트는 참고 자료이며 투자 판단의 근거로 정확성을 보증하지 않습니다.</p>
 <p class="links sido">{"".join(f'<a href="{up}r/{c}.html">{n}</a>' for c, n in SIDO_SHORT.items())}</p>
@@ -731,7 +732,7 @@ class Site:
         main_links = [("index.html", "전국 시세"), ("reports.html", "월간 시장 리포트"), ("news.html", "주요 뉴스"), ("today.html", "오늘 공개 거래"),
                       ("stats.html", "월간 통계"), ("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위"),
                       ("volume.html", "거래 많은 단지"), ("highs.html", "신고가 거래"), ("change.html", "오른 곳·내린 곳"),
-                      ("unsold.html", "미분양 현황")]
+                      ("unsold.html", "미분양 현황")] + ([("weekly.html", "주간 시세 동향")] if getattr(self, "has_weekly", False) else [])
         out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">',
                '<p class="side-h">시세 보기</p><ul class="tree">'
                + "".join(f"<li>{link(h, t)}</li>" for h, t in main_links) + "</ul>",
@@ -1644,7 +1645,9 @@ def main():
     UN = load_unsold()
     MG = load_migration()
     CP = load_completion()
+    RW = REB.load()  # 한국부동산원 주간 지수 (없으면 None)
     site = Site(out, a.base_url)
+    site.has_weekly = RW is not None and REB.changes(RW, "00") is not None
     site.tree = [(sd, SIDO_SHORT[sd], [(r.sggcd, r.sggnm) for r in reg[reg["sidocd"] == sd].sort_values("sggcd").itertuples()])
                  for sd in SIDO_SHORT if (OUT_DIR / f"trades_{sd}.parquet").exists()]
     site.lastmod = meta["생성"][:10]
@@ -1752,6 +1755,9 @@ def main():
             mon = monthly_section(name, dm, last, gen)
             body.append(mon)
             nav.append(("monthly", "월별 통계") if mon else (None, None))
+            rsec = REB.section(RW, code, rg["sggnm"], up="../")
+            body.append(rsec)
+            nav.append(("reb", "주간 시세") if rsec else (None, None))
             usec = sgg_unsold_section(code, rg["sggnm"], sido, short, UN, sname)
             body.append(usec)
             nav.append(("unsold", "미분양") if usec else (None, None))
@@ -1814,6 +1820,10 @@ def main():
         body.append(mon)
         if mon:
             nav.append(("monthly", "월별 통계"))
+        rsec = REB.section(RW, sido, short, [(r.sggcd, r.sggnm) for r in subs.itertuples()], up="../")
+        body.append(rsec)
+        if rsec:
+            nav.append(("reb", "주간 시세"))
         csec = sido_completion_section(sido, short, CP)
         psec = sido_people_section(sido, short, subs, MG, UN)
         nav += [("flow", "시군구별 흐름"), ("rise" if len(pc) else None, "많이 오른 곳"),
@@ -1860,6 +1870,9 @@ def main():
     build_highs_page(site, pd.concat(high_all), sname, last_all, stamp)
     # ── 전국 미분양 현황 페이지(KOSIS)
     build_unsold_page(site, sname, stamp)
+    # ── 주간 시세 동향 페이지(한국부동산원)
+    if site.has_weekly:
+        REB.build_page(site, RW, SIDO_SHORT, reg.set_index("sggcd")["지역명"], RELATED, site.coupang)
     # ── 오늘 공개된 거래 페이지
     today_counts = {c: int(len(v[0])) for c, v in fresh_by_sido.items()}
     build_today_page(site, fresh, fresh_by_sido, today_counts, gen, last_all)

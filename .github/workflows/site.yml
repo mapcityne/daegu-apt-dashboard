@@ -7,11 +7,11 @@ name: site
 
 on:
   workflow_run:
-    workflows: [update-data]
+    workflows: [update-data, update-reb]
     types: [completed]
   push:
     branches: [main]
-    paths: ["site_build.py", "site_stats.py", "site_assets/**", "ads.py", "briefing.py", "analysis.py", ".github/workflows/site.yml"]
+    paths: ["site_build.py", "site_stats.py", "site_assets/**", "ads.py", "briefing.py", "analysis.py", "reb_site.py", ".github/workflows/site.yml"]
   workflow_dispatch:
 
 permissions:

@@ -16,7 +16,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests
+      - run: pip install -q -r requirements-collect.txt
       - env:
           REB_API_KEY: ${{ secrets.REB_API_KEY }}
-        run: python -u reb_probe.py
+        run: python -u reb.py && python -c "import pandas as pd; d=pd.read_parquet('data/out/ext_reb_weekly.parquet'); print(d.groupby(d.코드.str.len()).코드.nunique()); print(d.tail(3))"

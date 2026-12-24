@@ -324,3 +324,16 @@ table.monthly td { white-space: nowrap; }
 
 /* 표 안 보조 숫자(건수 등) */
 td .muted { color: var(--muted); font-size: .82em; font-weight: 400; }
+
+/* 최신 월간 리포트 안내(첫 화면·월간 통계) */
+.report-link { margin-top: 1.6rem; border-left: 4px solid var(--accent); }
+.report-link p { margin: 0; }
+.report-link .rl-k { color: var(--muted); font-size: .8rem; font-weight: 700; letter-spacing: .02em; }
+.report-link .rl-t { margin: .35rem 0 .4rem; font-family: "Noto Serif KR", serif; font-size: 1.12rem; font-weight: 700; line-height: 1.45; overflow-wrap: anywhere; }
+.report-link .rl-t a { color: var(--ink); }
+.report-link .rl-s { color: var(--text); font-size: .88rem; }
+
+/* 전국 통계 페이지 끝 '다른 전국 통계 보기' */
+.related { margin: 2.2rem 0 1.4rem; }
+.related .rgrid { grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.related .rc-foot { margin-top: .45rem; padding-top: .45rem; }

@@ -16,8 +16,8 @@ k-apts.co.kr 방문자의 **접속 IP, 접속 일시, 본 페이지, 누른 메�
    - Bindings: D1 database, 이름 `DB`, 데이터베이스 `kapts_log`
    - Variables and Secrets: Secret `ADMIN_PASSWORD`(운영자가 직접 입력)
    - Trigger events(Cron): `0 18 * * *` (매일 03:00 KST, 1년 지난 기록 삭제)
-4. GitHub 저장소 Variables에 `TRACKER_URL` = `https://kapts-log.<계정>.workers.dev` → site 워크플로 다시 실행.
-5. 관리자 화면: `https://kapts-log.<계정>.workers.dev/admin` (아이디 `admin`, 비밀번호 = ADMIN_PASSWORD)
+4. GitHub 저장소 Variables에 `TRACKER_URL` = `https://kapts-log.jeombbang-f9a7acf6.workers.dev` → site 워크플로 다시 실행.
+5. 관리자 화면: `https://kapts-log.jeombbang-f9a7acf6.workers.dev/admin` (아이디 `admin`, 비밀번호 = ADMIN_PASSWORD)
 
 ## 기준
 - 쿠키 없음. 사이트(k-apts.co.kr)에서 온 요청만 받는다(Origin 확인). 한 번에 1KB 넘는 기록은 잘라 낸다.

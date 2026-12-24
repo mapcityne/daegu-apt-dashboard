@@ -53,7 +53,9 @@ def pc(v, digits=2):
     if v is None or pd.isna(v):
         return "-"
     r = round(v, digits) or 0.0  # -0.00 방지
-    cls = "up" if r > 0 else "down" if r < 0 else ""
+    if r == 0:
+        return f"0.{'0' * digits}%"
+    cls = "up" if r > 0 else "down"
     return f'<span class="{cls}">{r:+.{digits}f}%</span>'
 
 
@@ -93,7 +95,11 @@ def chart(title, s, weeks=52):
     for i, (t, v) in enumerate(s.items()):
         out.append(f'<circle cx="{cx(i):.1f}" cy="{y(v):.1f}" r="1.6" class="b"><title>{t:%Y.%m.%d} {v:.2f}</title></circle>')
     imax, imin = int(s.values.argmax()), int(s.values.argmin())
+    done = []
     for k, below in ((n - 1, False), (imax, False), (imin, True)):
+        if any(abs(k - j) < 4 for j in done):  # 붙은 점의 글자는 겹치므로 하나만
+            continue
+        done.append(k)
         anc = "start" if k <= 2 else "end" if k >= n - 3 else "middle"
         ty = y(s.iloc[k]) + (14 if below else -6)
         out.append(f'<text x="{cx(k):.1f}" y="{ty:.1f}" class="vl" text-anchor="{anc}">{s.iloc[k]:.1f}</text>')
@@ -103,8 +109,9 @@ def chart(title, s, weeks=52):
 
 
 def lead(name, c):
-    t = (f"한국부동산원 주간 조사로 <b>{c['주']:%Y년 %-m월 %-d일}</b> 기준 {e(name)} 아파트 매매가격은 지난주보다 "
-         f"<b>{pc(c['주간'])}</b> {word(c['주간'])}")
+    head = f"한국부동산원 주간 조사로 <b>{c['주']:%Y년 %-m월 %-d일}</b> 기준 {e(name)} 아파트 매매가격은 "
+    t = head + (f"지난주보다 <b>{pc(c['주간'])}</b> {word(c['주간'])}" if round(c["주간"], 2)
+                else "지난주와 같은 <b>보합</b>이었습니다")
     extra = [f"{lab} {pc(c[k])}" for k, lab in (("4주", "최근 4주"), ("올해", "올해 들어"), ("1년", "1년"))
              if c.get(k) is not None]
     return t + (f" ({', '.join(extra)})." if extra else ".")
@@ -185,7 +192,9 @@ def build_page(site, P, sido_short, sname, related="", coupang=""):
                 f"{chart('전국 (최근 1년)', c0['s'])}{chart('전국 (최근 2년)', c0['s'], 104)}</div>")
     body.append(f"<p class='sub'>{NOTE} 실제 거래 가격 흐름은 <a href='change.html'>오른 곳·내린 곳</a>과 "
                 f"<a href='stats.html'>월간 통계</a>에서 볼 수 있습니다. {SRC}</p>" + related + coupang)
-    desc = (f"한국부동산원 {w:%Y년 %-m월 %-d일} 기준 전국 아파트 매매가격 지난주 대비 {(round(c0["주간"], 2) or 0.0):+.2f}%. "
+    desc = (f"한국부동산원 {w:%Y년 %-m월 %-d일} 기준 전국 아파트 매매가격 지난주 대비 "
+            + (f"{round(c0['주간'], 2):+.2f}%. " if round(c0["주간"], 2) else "보합. ")
+            + "
             + (f"시도 1위 {hi[2]} {round(hi[0], 2):+.2f}%. " if hi else "")
             + "시도·시군구별 주간 변동률과 많이 오른 곳·내린 곳, 1년 추이.")
     site.write("weekly.html", f"주간 아파트 시세 동향 · 시도·시군구별 ({w:%Y.%m.%d}) | 실거래가 리포트", desc,

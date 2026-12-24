@@ -10,6 +10,7 @@
   COUPANG_TRACKING   AF1234567                        (쿠팡 파트너스 trackingCode)
   COUPANG_TEMPLATE   carousel                         (선택, 기본 carousel)
   GA_ID              G-XXXXXXXXXX                     (구글 애널리틱스 4 측정 ID, 방문 통계)
+  TRACKER_URL        https://kapts-log.xxx.workers.dev (자체 접속 기록 서버 주소, tracker/ 참고)
 """
 import json
 import os
@@ -46,6 +47,27 @@ CLICK_JS = (
     "var u=a.pathname+(a.hash||'');"
     "gtag('event','internal_click',{link_section:s||'top',link_url:u,link_text:a.textContent.trim().slice(0,40)});"
     "},{capture:true});</script>")
+
+
+def tracker_head(url: str) -> str:
+    """자체 접속 기록(tracker/worker.js): 페이지 열람과 사이트 안 링크 클릭을 운영자 서버로 보낸다.
+    IP·시각은 서버가 받는 순간 기록하므로 여기서는 페이지·누른 메뉴만 보낸다. 쿠키 없음."""
+    url = (url or "").rstrip("/")
+    if not re.fullmatch(r"https://[a-z0-9.-]+(/[a-z0-9/_-]*)?", url):
+        return ""
+    return ("<script>(function(){var E='" + url + "/e';"
+            "function send(o){o.p=location.pathname;try{var b=JSON.stringify(o);"
+            "if(!(navigator.sendBeacon&&navigator.sendBeacon(E,b)))fetch(E,{method:'POST',body:b,keepalive:true});}catch(e){}}"
+            "send({t:'view',r:document.referrer.slice(0,200)});"
+            "document.addEventListener('click',function(ev){var a=ev.target.closest&&ev.target.closest('a[href]');"
+            "if(!a||a.host!==location.host||a.closest('.ad,.ad-slot,ins,.coupang'))return;"
+            "var m=a.closest('header,nav,aside,footer,.crumb,.subnav,.hero'),s='';"
+            "if(m){s=m.matches('.crumb')?'crumb':m.matches('.subnav')?'subnav':m.matches('.hero')?'hero':m.tagName.toLowerCase();}"
+            "else{var n=a;while(n.parentElement&&!n.parentElement.matches('main'))n=n.parentElement;"
+            "for(var q=n;q;q=q.previousElementSibling){var h=q.matches('h2')?q:q.querySelector&&q.querySelector('h2');"
+            "if(h){s=h.textContent.trim().slice(0,30);break;}}}"
+            "send({t:'click',s:s||'top',x:a.textContent.trim().slice(0,40),u:a.pathname+(a.hash||'')});"
+            "},{capture:true});})();</script>\n")
 
 
 def adsense_head(client: str) -> str:

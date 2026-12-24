@@ -623,7 +623,8 @@ class Site:
         self.nat_cards = {}  # 전국 통계 페이지 경로 → 카드에 쓸 실제 숫자 한 줄(설명문에서 뽑음)
         g = lambda k: ads.conf(k)  # noqa: E731
         self.ga = ads.ga_head(g("GA_ID"))
-        self.head_ads = self.ga + ("\n" if self.ga else "") + ads.adsense_head(g("ADSENSE_CLIENT"))
+        self.tr = ads.tracker_head(g("TRACKER_URL"))
+        self.head_ads = self.ga + ("\n" if self.ga else "") + self.tr + ads.adsense_head(g("ADSENSE_CLIENT"))
         self.adfit = ads.adfit(g("ADFIT_UNIT_PC"), g("ADFIT_UNIT_MO"))
         self.coupang = ads.coupang_block(g("COUPANG_ID"), g("COUPANG_TRACKING"), g("COUPANG_TEMPLATE"))
         self.ads_txt = ads.ads_txt(g("ADSENSE_CLIENT"))
@@ -1935,7 +1936,11 @@ def main():
     site.write("report-2026-11.html", "2026년 11월 아파트 시장 리포트 | 실거래가 리포트",
                "2026년 11월 전국 아파트 거래 32,360건, 거래는 줄고 가격은 서울·경기만 오른 양극화를 실거래가로 정리했습니다.",
                REPORT_2026_11, [("전국", "index.html"), ("월간 시장 리포트", "reports.html"), ("2026년 11월", None)])
-    privacy = PRIVACY.replace("<h2>접속 기록</h2>", GA_NOTE + "<h2>접속 기록</h2>") if site.ga else PRIVACY
+    privacy = PRIVACY.replace("<h2>접속 기록</h2>", (GA_NOTE if site.ga else "") + (TRACKER_NOTE if site.tr else "")
+                              + "<h2>접속 기록</h2>")
+    if site.tr:
+        privacy = privacy.replace("이용자의 개인정보를 직접 수집하지 않습니다.",
+                                  "아래 '접속 기록 수집'에 적은 접속 정보 외에는 이용자의 개인정보를 수집하지 않습니다.")
     site.write("privacy.html", "개인정보처리방침 | 실거래가 리포트", "실거래가 리포트 개인정보처리방침.", privacy,
                [("전국", "index.html"), ("개인정보처리방침", None)])
     # 404는 임의의 깊은 경로에서 열릴 수 있어 상대 경로가 어긋난다. 첫 화면은 절대 주소로 건다.
@@ -2478,6 +2483,14 @@ GA_NOTE = """<h2>방문 통계</h2>
 개인을 식별하는 정보는 수집하지 않으며, 운영자는 집계된 통계만 봅니다.</li>
 <li>Google 애널리틱스는 쿠키를 사용하며, <a href="https://tools.google.com/dlpage/gaoptout">차단 부가기능</a>이나
 브라우저의 쿠키 거부로 수집을 막을 수 있습니다.</li></ul>
+"""
+
+TRACKER_NOTE = """<h2>접속 기록 수집</h2>
+<ul><li>수집 항목: 접속 IP 주소, 접속 일시, 본 페이지 주소, 사이트 안에서 누른 메뉴·링크(이름과 이동한 주소)</li>
+<li>수집 방법: 페이지를 열거나 사이트 안 링크를 누를 때 자동으로 기록됩니다. 쿠키는 사용하지 않습니다.</li>
+<li>이용 목적: 부정 이용·과도한 접속 확인과 차단, 많이 찾는 메뉴를 파악해 사이트를 개선하는 데에만 씁니다.</li>
+<li>보관 기간: 수집일로부터 1년이 지나면 자동으로 삭제합니다.</li>
+<li>제3자 제공·외부 위탁: 없습니다. 기록은 운영자가 관리하는 서버(Cloudflare 데이터센터)에 저장되며 운영자만 볼 수 있습니다.</li></ul>
 """
 
 PRIVACY = """<h1>개인정보처리방침</h1>

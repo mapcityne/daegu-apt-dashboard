@@ -1,0 +1,148 @@
+// k-apts 자체 접속 기록 서버 (Cloudflare Workers + D1)
+//
+//   POST /e       사이트가 보내는 기록(페이지 열람·메뉴 클릭). IP·시각은 여기서 서버가 기록한다.
+//   GET  /admin   운영자 전용 화면 (HTTP 기본 인증: 아이디 admin, 비밀번호 = ADMIN_PASSWORD)
+//   매일 1회      1년 지난 기록 자동 삭제 (개인정보처리방침의 보관 기간)
+//
+// 설정(Cloudflare 대시보드 > Workers > 이 Worker > Settings)
+//   D1 바인딩  DB              (schema.sql로 만든 데이터베이스)
+//   Secret     ADMIN_PASSWORD  (관리자 비밀번호, 12자 이상 권장)
+//   Variable   ALLOWED_ORIGINS (선택, 기본 "https://k-apts.co.kr,https://www.k-apts.co.kr")
+//   Cron       0 18 * * *      (매일 03:00 KST, 오래된 기록 삭제)
+
+const KEEP_DAYS = 365;
+const MAX_BODY = 1024;
+
+export default {
+  async fetch(req, env) {
+    const url = new URL(req.url);
+    if (url.pathname === "/e") return collect(req, env);
+    if (url.pathname === "/admin" || url.pathname === "/admin.csv") {
+      if (!authorized(req, env)) {
+        return new Response("로그인이 필요합니다.", {
+          status: 401, headers: { "WWW-Authenticate": 'Basic realm="k-apts admin", charset="UTF-8"' } });
+      }
+      return url.pathname === "/admin.csv" ? csv(url, env) : admin(url, env);
+    }
+    return new Response("not found", { status: 404 });
+  },
+  async scheduled(_ev, env) {
+    await env.DB.prepare("DELETE FROM hits WHERE ts < ?").bind(Date.now() - KEEP_DAYS * 864e5).run();
+  },
+};
+
+// ───────────── 수집 ─────────────
+async function collect(req, env) {
+  const origins = (env.ALLOWED_ORIGINS || "https://k-apts.co.kr,https://www.k-apts.co.kr").split(",");
+  const origin = req.headers.get("Origin") || "";
+  const cors = { "Access-Control-Allow-Origin": origins.includes(origin) ? origin : origins[0] };
+  if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
+  if (req.method !== "POST" || !origins.includes(origin)) return new Response(null, { status: 204, headers: cors });
+  const text = (await req.text()).slice(0, MAX_BODY);
+  let d;
+  try { d = JSON.parse(text); } catch { return new Response(null, { status: 204, headers: cors }); }
+  const kind = d.t === "click" ? "click" : "view";
+  const s = (v, n) => (typeof v === "string" ? v.slice(0, n) : "");
+  await env.DB.prepare(
+    "INSERT INTO hits (ts, ip, kind, page, section, label, target, referrer) VALUES (?,?,?,?,?,?,?,?)")
+    .bind(Date.now(), req.headers.get("CF-Connecting-IP") || "", kind, s(d.p, 200),
+          kind === "click" ? s(d.s, 40) : "", kind === "click" ? s(d.x, 60) : "",
+          kind === "click" ? s(d.u, 200) : "", kind === "view" ? s(d.r, 200) : "")
+    .run();
+  return new Response(null, { status: 204, headers: cors });
+}
+
+// ───────────── 인증 ─────────────
+function authorized(req, env) {
+  const pw = env.ADMIN_PASSWORD || "";
+  if (pw.length < 8) return false; // 비밀번호를 설정하기 전에는 아무도 못 들어감
+  const h = req.headers.get("Authorization") || "";
+  if (!h.startsWith("Basic ")) return false;
+  let dec = "";
+  try { dec = new TextDecoder().decode(Uint8Array.from(atob(h.slice(6)), (c) => c.charCodeAt(0))); } catch { return false; }
+  const i = dec.indexOf(":");
+  return dec.slice(0, i) === "admin" && safeEqual(dec.slice(i + 1), pw);
+}
+function safeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let r = 0;
+  for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return r === 0;
+}
+
+// ───────────── 관리자 화면 ─────────────
+const KST = 9 * 3600e3;
+const fmt = (ts) => new Date(ts + KST).toISOString().replace("T", " ").slice(0, 19);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const dayStart = (ymd) => Date.parse(ymd + "T00:00:00+09:00");
+
+function filters(url) {
+  const today = new Date(Date.now() + KST).toISOString().slice(0, 10);
+  const from = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("from") || "") ? url.searchParams.get("from") : today;
+  const to = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get("to") || "") ? url.searchParams.get("to") : today;
+  const ip = (url.searchParams.get("ip") || "").trim().slice(0, 64);
+  const kind = ["view", "click"].includes(url.searchParams.get("kind")) ? url.searchParams.get("kind") : "";
+  let where = "ts >= ? AND ts < ?";
+  const args = [dayStart(from), dayStart(to) + 864e5];
+  if (ip) { where += " AND ip = ?"; args.push(ip); }
+  if (kind) { where += " AND kind = ?"; args.push(kind); }
+  return { today, from, to, ip, kind, where, args };
+}
+
+async function admin(url, env) {
+  const f = filters(url);
+  const q = (sql, ...a) => env.DB.prepare(sql).bind(...a);
+  const [sum, rows, menus, pages, ips] = await env.DB.batch([
+    q(`SELECT SUM(kind='view') v, SUM(kind='click') c, COUNT(DISTINCT ip) u FROM hits WHERE ${f.where}`, ...f.args),
+    q(`SELECT ts, ip, kind, page, section, label, target, referrer FROM hits WHERE ${f.where} ORDER BY ts DESC LIMIT 500`, ...f.args),
+    q(`SELECT section, label, target, COUNT(*) n FROM hits WHERE ${f.where} AND kind='click' GROUP BY section, label, target ORDER BY n DESC LIMIT 20`, ...f.args),
+    q(`SELECT page, COUNT(*) n, COUNT(DISTINCT ip) u FROM hits WHERE ${f.where} AND kind='view' GROUP BY page ORDER BY n DESC LIMIT 20`, ...f.args),
+    q(`SELECT ip, COUNT(*) n, MIN(ts) a, MAX(ts) b FROM hits WHERE ${f.where} GROUP BY ip ORDER BY n DESC LIMIT 20`, ...f.args),
+  ]);
+  const s = sum.results[0] || {};
+  const qs = (o) => "?" + new URLSearchParams({ from: f.from, to: f.to, ip: f.ip, kind: f.kind, ...o }).toString();
+  const tbl = (head, body) => `<div class="t"><table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${body}</table></div>`;
+  const html = `<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>k-apts 접속 기록</title><style>
+:root{--ink:#1C2A4A;--mut:#687387;--line:#E4E9F2;--bg:#F6F8FC;--blue:#3B6FD8}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+.w{max-width:1200px;margin:0 auto;padding:16px}h1{font-size:20px;margin:8px 0 12px}h2{font-size:15px;margin:22px 0 6px}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:2px}input,select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+button,.b{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:7px 14px;font:inherit;text-decoration:none}
+.k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.k div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.k b{display:block;font-size:22px}.k span{color:var(--mut);font-size:12px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+.t{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%}
+th,td{padding:6px 10px;border-bottom:1px solid #EEF1F6;text-align:left;white-space:nowrap;font-size:13px}th{color:var(--mut);font-weight:600;background:#FAFBFD}
+td.l{white-space:normal;max-width:360px;word-break:break-all}a{color:var(--blue)}.c{color:#B8423A}.mut{color:var(--mut)}
+</style></head><body><div class="w"><h1>k-apts 접속 기록 <span class="mut" style="font-size:13px;font-weight:400">(시각은 한국 시간, 1년 지나면 자동 삭제)</span></h1>
+<form><label>시작일<input type="date" name="from" value="${f.from}"></label><label>종료일<input type="date" name="to" value="${f.to}"></label>
+<label>IP<input name="ip" value="${esc(f.ip)}" placeholder="전체"></label>
+<label>종류<select name="kind"><option value="">전체</option><option value="view"${f.kind === "view" ? " selected" : ""}>페이지 열람</option><option value="click"${f.kind === "click" ? " selected" : ""}>메뉴 클릭</option></select></label>
+<button>보기</button><a class="b" href="${qs({ from: f.today, to: f.today, ip: "", kind: "" })}">오늘</a><a class="b" href="/admin.csv${qs({})}">CSV 받기</a></form>
+<div class="k"><div><b>${s.u || 0}</b><span>접속 IP 수</span></div><div><b>${s.v || 0}</b><span>페이지 열람</span></div><div><b>${s.c || 0}</b><span>메뉴·링크 클릭</span></div></div>
+<div class="g"><div><h2>많이 누른 메뉴</h2>${tbl(["위치", "메뉴", "횟수"], menus.results.map((r) =>
+    `<tr><td>${esc(r.section)}</td><td class="l">${esc(r.label)} <span class="mut">${esc(r.target)}</span></td><td>${r.n}</td></tr>`).join(""))}</div>
+<div><h2>많이 본 페이지</h2>${tbl(["페이지", "열람", "IP"], pages.results.map((r) =>
+    `<tr><td class="l">${esc(r.page)}</td><td>${r.n}</td><td>${r.u}</td></tr>`).join(""))}</div>
+<div><h2>접속 많은 IP</h2>${tbl(["IP", "기록", "처음", "마지막"], ips.results.map((r) =>
+    `<tr><td><a href="${qs({ ip: r.ip })}">${esc(r.ip)}</a></td><td>${r.n}</td><td>${fmt(r.a).slice(5, 16)}</td><td>${fmt(r.b).slice(5, 16)}</td></tr>`).join(""))}</div></div>
+<h2>접속 기록 (최근 500건)</h2>${tbl(["일시", "IP", "종류", "페이지", "누른 메뉴", "이동한 곳 / 들어온 곳"], rows.results.map((r) =>
+    `<tr><td>${fmt(r.ts)}</td><td><a href="${qs({ ip: r.ip })}">${esc(r.ip)}</a></td><td>${r.kind === "click" ? '<span class="c">클릭</span>' : "열람"}</td>
+<td class="l">${esc(r.page)}</td><td class="l">${r.kind === "click" ? esc((r.section ? r.section + " › " : "") + r.label) : ""}</td>
+<td class="l mut">${esc(r.kind === "click" ? r.target : r.referrer)}</td></tr>`).join(""))}
+</div></body></html>`;
+  return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "X-Robots-Tag": "noindex" } });
+}
+
+async function csv(url, env) {
+  const f = filters(url);
+  const { results } = await env.DB.prepare(
+    `SELECT ts, ip, kind, page, section, label, target, referrer FROM hits WHERE ${f.where} ORDER BY ts LIMIT 50000`).bind(...f.args).all();
+  const cell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["일시", "IP", "종류", "페이지", "위치", "메뉴", "이동한 곳", "들어온 곳"].join(",")]
+    .concat(results.map((r) => [fmt(r.ts), r.ip, r.kind === "click" ? "클릭" : "열람", r.page, r.section, r.label, r.target, r.referrer].map(cell).join(",")));
+  return new Response("\uFEFF" + lines.join("\n"), { headers: {
+    "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="k-apts-log-${f.from}_${f.to}.csv"`, "Cache-Control": "no-store" } });
+}

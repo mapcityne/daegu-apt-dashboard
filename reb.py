@@ -25,30 +25,33 @@ def log(*a):
     print(re.sub(r"(KEY=)[^&\s]+", r"\1***", " ".join(str(x) for x in a)), flush=True)
 
 
-def fetch(key, statbl, since):
+def fetch(key, statbl, since, size=300):
+    """부동산원 서버가 큰 요청에서 연결을 자주 끊어, 작은 쪽(300행)으로 나눠 받고 끊기면 쉬었다 다시 받는다."""
     rows, page = [], 1
+    ses = requests.Session()
     while True:
-        for attempt in range(3):
+        for attempt in range(6):
             try:
-                r = requests.get(URL, params={"KEY": key, "Type": "json", "STATBL_ID": statbl, "DTACYCLE_CD": "WK",
-                                              "START_WRTTIME": since, "pIndex": page, "pSize": 1000}, timeout=90)
+                r = ses.get(URL, params={"KEY": key, "Type": "json", "STATBL_ID": statbl, "DTACYCLE_CD": "WK",
+                                              "START_WRTTIME": since, "pIndex": page, "pSize": size}, timeout=60)
                 j = r.json()
                 body = j.get("SttsApiTblData")
                 if not body:
                     raise RuntimeError(f"R-ONE 응답 오류 {str(j)[:200]}")
                 break
             except Exception as ex:  # noqa: BLE001
-                if attempt == 2:
+                if attempt == 5:
                     raise
-                log(f"  재시도 {page}쪽: {ex}")
-                time.sleep(5)
+                log(f"  재시도 {page}쪽: {type(ex).__name__}")
+                ses = requests.Session()
+                time.sleep(5 * (attempt + 1))
         total = body[0]["head"][0]["list_total_count"]
         part = body[1]["row"] if len(body) > 1 else []
         rows += part
         if not part or len(rows) >= total:
             break
         page += 1
-        time.sleep(0.3)
+        time.sleep(0.5)
     log(f"  {statbl}: {len(rows)}/{total}행")
     return pd.DataFrame(rows)
 

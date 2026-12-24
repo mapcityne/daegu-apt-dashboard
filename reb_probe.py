@@ -21,11 +21,12 @@ def call(svc, **p):
 tot, rows = call("SttsApiTbl.do")
 print("통계표 수", tot, "받은 행", len(rows))
 if rows: print("컬럼:", list(rows[0].keys()))
-pick = [r for r in rows if "주" in str(r.get("STATBL_NM", "")) and ("아파트" in str(r.get("STATBL_NM", "")) or "주간" in str(r.get("STATBL_NM", "")))]
-for r in pick[:40]:
+pick = [r for r in rows if r.get("DTACYCLE_CD") == "WK"]
+print("주간 통계표", len(pick))
+for r in pick[:80]:
     print(" ", r.get("STATBL_ID"), "|", r.get("STATBL_NM"), "|", r.get("DTACYCLE_CD"), r.get("DTACYCLE_NM", ""))
 # 2) 주간 아파트 매매가격지수 표의 항목·지역 코드와 최근 값 예시
-wk = [r for r in pick if "매매" in str(r.get("STATBL_NM")) and "지수" in str(r.get("STATBL_NM")) and "WK" in str(r.get("DTACYCLE_CD", ""))]
+wk = [r for r in pick if "매매" in str(r.get("STATBL_NM")) and "지수" in str(r.get("STATBL_NM")) and "아파트" in str(r.get("STATBL_NM")) and "변동률" not in str(r.get("STATBL_NM"))]
 for r in wk[:3]:
     sid = r["STATBL_ID"]
     print("\n==", sid, r.get("STATBL_NM"))
@@ -33,7 +34,7 @@ for r in wk[:3]:
     print(" 세부항목", t)
     for it in items[:60]:
         print("   ", {k: it.get(k) for k in ("ITM_TAG", "ITM_ID", "ITM_NM", "PAR_ITM_ID", "UI_NM") if k in it} or it)
-    t, data = call("SttsApiTblData.do", STATBL_ID=sid, DTACYCLE_CD="WK", START_WRTTIME="202650", pSize=50)
+    t, data = call("SttsApiTblData.do", STATBL_ID=sid, DTACYCLE_CD="WK", START_WRTTIME="202650", pSize=400)
     print(" 데이터", t)
-    for d in data[:12]:
+    for d in data[:40]:
         print("   ", {k: d.get(k) for k in ("WRTTIME_IDTFR_ID", "WRTTIME_DESC", "CLS_ID", "CLS_NM", "CLS_FULLNM", "ITM_ID", "ITM_NM", "DTA_VAL", "UI_NM")})

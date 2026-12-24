@@ -29,7 +29,23 @@ def ga_head(mid: str) -> str:
         return ""
     return (f'<script async src="https://www.googletagmanager.com/gtag/js?id={mid}"></script>\n'
             "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}"
-            f"gtag('js',new Date());gtag('config','{mid}');</script>")
+            f"gtag('js',new Date());gtag('config','{mid}');</script>\n" + CLICK_JS)
+
+
+# 사이트 안 링크 클릭 집계(GA4 이벤트 internal_click): 어느 섹션(그 앞 h2의 id)의 어떤 링크를 많이 누르는지.
+# 사이트 안 링크(<a href>)만 센다 — 광고(애드센스·애드핏·쿠팡)는 iframe이나 다른 도메인이라 세지 않으며,
+# 광고 클릭은 각 광고 플랫폼 보고서로만 본다. link_url·link_text는 GA4 기본 측정기준, link_section은 맞춤 측정기준.
+CLICK_JS = (
+    "<script>document.addEventListener('click',function(ev){var a=ev.target.closest&&ev.target.closest('a[href]');"
+    "if(!a||a.host!==location.host||a.closest('.ad,.ad-slot,ins,.coupang'))return;"
+    "var s='',m=a.closest('header,aside,footer,.crumb,.subnav,.hero');"
+    "if(m){s=m.matches('.crumb')?'crumb':m.matches('.subnav')?'subnav':m.matches('.hero')?'hero':m.tagName.toLowerCase();}"
+    "else{var n=a;while(n.parentElement&&!n.parentElement.matches('main'))n=n.parentElement;"
+    "for(var p=n;p;p=p.previousElementSibling){var h=p.matches('h2')?p:p.querySelector&&p.querySelector('h2');"
+    "if(h){s=h.id||h.textContent.trim().slice(0,30);break;}}}"
+    "var u=a.pathname+(a.hash||'');"
+    "gtag('event','internal_click',{link_section:s||'top',link_url:u,link_text:a.textContent.trim().slice(0,40)});"
+    "},{capture:true});</script>")
 
 
 def adsense_head(client: str) -> str:

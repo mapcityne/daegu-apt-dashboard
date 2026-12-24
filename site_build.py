@@ -782,7 +782,19 @@ class Site:
         (self.out / "sitemap.xml").write_text(
             f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
             f"{urls}</urlset>", encoding="utf-8")
-        (self.out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {self.base_url}/sitemap.xml\n")
+        admin_path = os.environ.get("ADMIN_PATH", "ljh.do").strip("/")
+        tracker = os.environ.get("TRACKER_URL", "").rstrip("/")
+        robots = f"User-agent: *\nAllow: /\n"
+        if tracker and re.fullmatch(r"[a-z0-9._-]+", admin_path):
+            # 운영자용 바로가기: k-apts.co.kr/<admin_path> → 접속 기록 관리자 화면(비밀번호는 서버가 확인)
+            d = self.out / admin_path
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "index.html").write_text(
+                '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow">'
+                f'<meta http-equiv="refresh" content="0;url={tracker}/admin"><title>이동 중</title></head>'
+                f'<body><a href="{tracker}/admin">관리자 화면으로 이동</a></body></html>', encoding="utf-8")
+            robots += f"Disallow: /{admin_path}\n"
+        (self.out / "robots.txt").write_text(robots + f"Sitemap: {self.base_url}/sitemap.xml\n")
         if self.ads_txt:
             (self.out / "ads.txt").write_text(self.ads_txt)
         domain = os.environ.get("SITE_DOMAIN", "").strip()

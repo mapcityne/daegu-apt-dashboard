@@ -1,7 +1,7 @@
 // k-apts 자체 접속 기록 서버 (Cloudflare Workers + D1)
 //
 //   POST /e       사이트가 보내는 기록(페이지 열람·메뉴 클릭). IP·시각은 여기서 서버가 기록한다.
-//   GET  /admin   운영자 전용 화면 (HTTP 기본 인증: 아이디 admin, 비밀번호 = ADMIN_PASSWORD)
+//   GET  /admin   운영자 전용 화면 (HTTP 기본 인증: 아이디 adm, 비밀번호 = ADMIN_PASSWORD)
 //   매일 1회      1년 지난 기록 자동 삭제 (개인정보처리방침의 보관 기간)
 //
 // 설정(Cloudflare 대시보드 > Workers > 이 Worker > Settings)
@@ -54,14 +54,14 @@ async function collect(req, env) {
 
 // ───────────── 인증 ─────────────
 function authorized(req, env) {
-  const pw = env.ADMIN_PASSWORD || "";
+  const pw = (env.ADMIN_PASSWORD || "").trim(); // 앞뒤 공백·줄바꿈은 무시
   if (pw.length < 8) return false; // 비밀번호를 설정하기 전에는 아무도 못 들어감
   const h = req.headers.get("Authorization") || "";
   if (!h.startsWith("Basic ")) return false;
   let dec = "";
   try { dec = new TextDecoder().decode(Uint8Array.from(atob(h.slice(6)), (c) => c.charCodeAt(0))); } catch { return false; }
   const i = dec.indexOf(":");
-  return dec.slice(0, i) === "admin" && safeEqual(dec.slice(i + 1), pw);
+  return dec.slice(0, i) === (env.ADMIN_USER || "adm") && safeEqual(dec.slice(i + 1).trim(), pw);
 }
 function safeEqual(a, b) {
   if (a.length !== b.length) return false;

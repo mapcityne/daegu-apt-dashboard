@@ -3,6 +3,8 @@
 //   POST /e       사이트가 보내는 기록(페이지 열람·메뉴 클릭). IP·시각은 여기서 서버가 기록한다.
 //   GET  /admin   운영자 전용 화면 (HTTP 기본 인증: 아이디 adm, 비밀번호 = ADMIN_PASSWORD)
 //   POST /admin/note  IP별 메모(추정 이름) 저장·삭제 (같은 인증)
+//   POST /admin/tg    텔레그램 연결 (봇에게 말을 건 내 대화방을 찾아 저장) — 새 IP가 오면 알림
+//   Secret TELEGRAM_BOT_TOKEN (선택, @BotFather에서 받은 봇 토큰)
 //   매일 1회      1년 지난 기록 자동 삭제 (개인정보처리방침의 보관 기간)
 //
 // 설정(Cloudflare 대시보드 > Workers > 이 Worker > Settings)
@@ -15,26 +17,28 @@ const KEEP_DAYS = 365;
 const MAX_BODY = 1024;
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
-    if (url.pathname === "/e") return collect(req, env);
-    if (url.pathname === "/admin" || url.pathname === "/admin.csv" || url.pathname === "/admin/note") {
+    if (url.pathname === "/e") return collect(req, env, ctx);
+    if (url.pathname === "/admin" || url.pathname === "/admin.csv" || url.pathname === "/admin/note" || url.pathname === "/admin/tg") {
       if (!authorized(req, env)) {
         return new Response("로그인이 필요합니다.", {
           status: 401, headers: { "WWW-Authenticate": 'Basic realm="k-apts admin", charset="UTF-8"' } });
       }
       if (url.pathname === "/admin/note") return note(req, url, env);
+      if (url.pathname === "/admin/tg") return tgSetup(req, url, env);
       return url.pathname === "/admin.csv" ? csv(url, env) : admin(req, url, env);
     }
     return new Response("not found", { status: 404 });
   },
   async scheduled(_ev, env) {
     await env.DB.prepare("DELETE FROM hits WHERE ts < ?").bind(Date.now() - KEEP_DAYS * 864e5).run();
+    await env.DB.prepare("DELETE FROM seen_ips WHERE ts < ?").bind(Date.now() - KEEP_DAYS * 864e5).run();
   },
 };
 
 // ───────────── 수집 ─────────────
-async function collect(req, env) {
+async function collect(req, env, ctx) {
   const origins = (env.ALLOWED_ORIGINS || "https://k-apts.co.kr,https://www.k-apts.co.kr").split(",");
   const origin = req.headers.get("Origin") || "";
   const cors = { "Access-Control-Allow-Origin": origins.includes(origin) ? origin : origins[0] };
@@ -51,7 +55,60 @@ async function collect(req, env) {
           kind === "click" ? s(d.s, 40) : "", kind === "click" ? s(d.x, 60) : "",
           kind === "click" ? s(d.u, 200) : "", kind === "view" ? s(d.r, 200) : "")
     .run();
+  const ip = req.headers.get("CF-Connecting-IP") || "";
+  if (ip && env.TELEGRAM_BOT_TOKEN) ctx.waitUntil(newIpAlert(env, ip, req.cf || {}, s(d.p, 200), s(d.r, 200)).catch(() => {}));
   return new Response(null, { status: 204, headers: cors });
+}
+
+// ───────────── 텔레그램 알림 ─────────────
+async function setting(env, k) {
+  const r = await env.DB.prepare("SELECT v FROM settings WHERE k = ?").bind(k).first();
+  return r ? r.v : "";
+}
+async function tgSend(env, chat, text) {
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN.trim()}/sendMessage`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: chat, text, disable_web_page_preview: true }) });
+  return r.ok;
+}
+async function newIpAlert(env, ip, cf, page, ref) {
+  // 처음 보는 IP만: seen_ips에 새로 들어간 경우에만 알림 (동시에 와도 한 번)
+  const r = await env.DB.prepare("INSERT OR IGNORE INTO seen_ips (ip, ts) VALUES (?, ?)").bind(ip, Date.now()).run();
+  if (!r.meta || !r.meta.changes) return;
+  const chat = await setting(env, "tg_chat");
+  if (!chat) return;
+  // 하루 알림 상한 (봇·크롤러가 몰려도 폭주하지 않게)
+  const day = new Date(Date.now() + KST).toISOString().slice(0, 10);
+  const c = await env.DB.prepare("SELECT COUNT(*) n FROM seen_ips WHERE ts >= ?").bind(dayStart(day)).first();
+  const n = c ? c.n : 0;
+  const LIMIT = 50;
+  if (n > LIMIT + 1) return;
+  if (n === LIMIT + 1) return tgSend(env, chat, `오늘 새 IP가 ${LIMIT}개를 넘어 알림을 멈춥니다. 관리자 화면에서 확인하세요.`);
+  const where = [cf.city, cf.region, cf.country].filter(Boolean).join(", ");
+  await tgSend(env, chat, [
+    `🆕 새 IP 접속 (오늘 ${n}번째)`,
+    `IP: ${ip}`,
+    `위치(추정): ${where || "알 수 없음"}`,
+    `통신사: ${cf.asOrganization || "알 수 없음"}`,
+    `시각: ${fmt(Date.now())}`,
+    `페이지: ${page || "/"}`,
+    ref ? `들어온 곳: ${ref}` : "",
+  ].filter(Boolean).join("\n"));
+}
+async function tgSetup(req, url, env) {
+  if (req.method !== "POST" || req.headers.get("Origin") !== url.origin) return new Response("bad request", { status: 400 });
+  const page = (msg) => new Response(`<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font:15px sans-serif;padding:24px">${esc(msg)}<p><a href="/admin">관리자 화면으로</a></p>`,
+    { headers: { "Content-Type": "text/html; charset=utf-8" } });
+  if (!env.TELEGRAM_BOT_TOKEN) return page("TELEGRAM_BOT_TOKEN 시크릿이 아직 없습니다.");
+  const r = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN.trim()}/getUpdates`);
+  const j = await r.json().catch(() => ({}));
+  if (!j.ok) return page("봇 토큰이 맞지 않습니다. 토큰을 다시 확인해 주세요.");
+  const msgs = (j.result || []).map((u) => u.message).filter((m) => m && m.chat && m.chat.type === "private");
+  if (!msgs.length) return page("봇에게 온 메시지가 없습니다. 텔레그램에서 내 봇을 열고 /start 를 보낸 뒤 다시 눌러 주세요.");
+  const chat = String(msgs[msgs.length - 1].chat.id);
+  await env.DB.prepare("INSERT INTO settings (k, v) VALUES ('tg_chat', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v").bind(chat).run();
+  const sent = await tgSend(env, chat, "✅ k-apts 알림이 연결됐습니다. 이제 처음 보는 IP가 들어오면 여기로 알려 드립니다.");
+  return page(sent ? "연결됐습니다. 텔레그램에 확인 메시지를 보냈습니다." : "대화방은 저장했지만 메시지 보내기에 실패했습니다.");
 }
 
 // ───────────── 인증 ─────────────
@@ -112,6 +169,7 @@ async function note(req, url, env) {
 async function admin(req, url, env) {
   const f = filters(url);
   const nm = await notes(env);
+  const tgOn = !!env.TELEGRAM_BOT_TOKEN && !!(await setting(env, "tg_chat"));
   const me = req.headers.get("CF-Connecting-IP") || "";
   const back = "/admin" + (url.search || "?");
   // IP 칸: IP를 누르면 이름 메모 입력, 메모는 IP 옆에 표시, 🔍는 그 IP 기록만 보기
@@ -147,7 +205,8 @@ td.l{white-space:normal;max-width:360px;word-break:break-all}a{color:var(--blue)
 <label>IP<input name="ip" value="${esc(f.ip)}" placeholder="전체"></label>
 <label>종류<select name="kind"><option value="">전체</option><option value="view"${f.kind === "view" ? " selected" : ""}>페이지 열람</option><option value="click"${f.kind === "click" ? " selected" : ""}>메뉴 클릭</option></select></label>
 <button>보기</button><a class="b" href="${qs({ from: f.today, to: f.today, ip: "", kind: "" })}">오늘</a><a class="b" href="/admin.csv${qs({})}">CSV 받기</a></form>
-<div class="me">지금 이 화면을 연 IP: ${ipCell(me)} ${nm[me] ? "" : '<span class="mut">← IP를 눌러 "나"처럼 이름을 남겨 두면 기록에서 구분됩니다.</span>'}</div>
+<div class="me">지금 이 화면을 연 IP: ${ipCell(me)} ${nm[me] ? "" : '<span class="mut">← IP를 눌러 "나"처럼 이름을 남겨 두면 기록에서 구분됩니다.</span>'}
+<form method="post" action="/admin/tg" style="display:inline;background:none;border:0;padding:0;margin-left:8px"><span class="mut">텔레그램 새 IP 알림: ${tgOn ? "켜짐" : env.TELEGRAM_BOT_TOKEN ? "봇에게 /start 보낸 뒤 →" : "봇 토큰 미설정"}</span> ${env.TELEGRAM_BOT_TOKEN ? `<button style="padding:3px 10px">${tgOn ? "다시 연결" : "연결"}</button>` : ""}</form></div>
 <div class="k"><div><b>${s.u || 0}</b><span>접속 IP 수</span></div><div><b>${s.v || 0}</b><span>페이지 열람</span></div><div><b>${s.c || 0}</b><span>메뉴·링크 클릭</span></div></div>
 <div class="g"><div><h2>많이 누른 메뉴</h2>${tbl(["위치", "메뉴", "횟수"], menus.results.map((r) =>
     `<tr><td>${esc(r.section)}</td><td class="l">${esc(r.label)} <span class="mut">${esc(r.target)}</span></td><td>${r.n}</td></tr>`).join(""))}</div>

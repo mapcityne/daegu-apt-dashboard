@@ -19,3 +19,9 @@ CREATE TABLE IF NOT EXISTS ip_notes (
   name    TEXT NOT NULL,
   updated INTEGER NOT NULL
 );
+
+-- 한 번이라도 들어온 IP (새 IP 텔레그램 알림용)
+CREATE TABLE IF NOT EXISTS seen_ips (ip TEXT PRIMARY KEY, ts INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS seen_ips_ts ON seen_ips(ts);
+-- 설정값 (tg_chat: 알림 받을 텔레그램 대화방)
+CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);

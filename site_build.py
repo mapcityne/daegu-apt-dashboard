@@ -601,6 +601,15 @@ NAT_PAGES = {"stats.html": "월간 통계", "today.html": "오늘 공개 거래"
              "pyeong.html": "3.3㎡당 시세 순위", "volume.html": "거래 많은 단지", "highs.html": "신고가 거래",
              "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황", "weekly.html": "주간 시세 동향"}
 
+# 전국 통계 페이지 Dataset JSON-LD의 원자료(isBasedOn). 키 ""는 실거래가 기반 페이지 기본값.
+_MOLIT = {"@type": "Dataset", "name": "국토교통부 아파트 매매 실거래가 자료",
+          "creator": {"@type": "Organization", "name": "국토교통부"}, "url": "https://www.data.go.kr/"}
+DATASET_SRC = {"": _MOLIT,
+               "unsold.html": {"@type": "Dataset", "name": "국토교통부 미분양주택현황(시·군·구별)",
+                               "creator": {"@type": "Organization", "name": "국토교통부"}, "url": "https://kosis.kr/"},
+               "weekly.html": {"@type": "Dataset", "name": "한국부동산원 주간 아파트 매매가격지수",
+                               "creator": {"@type": "Organization", "name": "한국부동산원"}, "url": "https://www.reb.or.kr/r-one/"}}
+
 
 def nat_card_fact(path, desc):
     """페이지 설명문(실제 숫자로 쓴 문장)에서 카드에 넣을 핵심 한 줄을 고른다. 알맞은 문장이 없으면 빈 값."""
@@ -650,7 +659,7 @@ class Site:
             crumb = '<nav class="crumb">' + " › ".join(
                 f'<a href="{home if h == "index.html" else up + h}">{e(t)}</a>' if h else e(t)
                 for t, h in crumbs) + "</nav>"
-        ld = self.jsonld(path, crumbs)
+        ld = self.jsonld(path, crumbs, title, desc)
         doc = f"""<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -747,7 +756,7 @@ class Site:
                    '</ul></nav></aside>')
         return "".join(out)
 
-    def jsonld(self, path, crumbs):
+    def jsonld(self, path, crumbs, title="", desc=""):
         """검색 결과에 경로(전국 › 시도 › 시군구)가 보이도록 BreadcrumbList, 첫 화면엔 WebSite."""
         if path == "index.html":
             org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
@@ -768,6 +777,18 @@ class Site:
                        "author": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"}}
                 d.pop("@context")
                 d = {"@context": "https://schema.org", "@graph": [org, art, d]}
+            elif path in NAT_PAGES and len(desc) >= 50:  # 전국 통계 표: 구글 데이터세트 검색에 잡히도록 Dataset
+                org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
+                       "url": f"{self.base_url}/", "logo": f"{self.base_url}/logo-mark.png"}
+                ds = {"@type": "Dataset", "name": title.split(" | ")[0][:110],
+                      "description": desc[:5000], "url": self.url(path), "inLanguage": "ko",
+                      "isAccessibleForFree": True, "spatialCoverage": {"@type": "Place", "name": "대한민국"},
+                      "creator": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"},
+                      "isBasedOn": DATASET_SRC.get(path, DATASET_SRC[""])}
+                if getattr(self, "lastmod", ""):
+                    ds["dateModified"] = self.lastmod
+                d.pop("@context")
+                d = {"@context": "https://schema.org", "@graph": [org, ds, d]}
         else:
             return ""
         js = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")

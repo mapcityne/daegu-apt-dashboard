@@ -8,7 +8,8 @@ CREATE TABLE IF NOT EXISTS hits (
   section  TEXT,                      -- 클릭한 메뉴의 위치(header, nav, 섹션 제목 등)
   label    TEXT,                      -- 클릭한 메뉴 글자
   target   TEXT,                      -- 클릭해서 이동한 주소
-  referrer TEXT                       -- 열람 시 들어온 곳
+  referrer TEXT,                      -- 열람 시 들어온 곳
+  info     TEXT DEFAULT ''            -- JSON: 대략적 위치·통신사·기기(User-Agent)·화면 크기·언어·시간대
 );
 CREATE INDEX IF NOT EXISTS hits_ts ON hits (ts);
 CREATE INDEX IF NOT EXISTS hits_ip_ts ON hits (ip, ts);
@@ -17,6 +18,7 @@ CREATE INDEX IF NOT EXISTS hits_ip_ts ON hits (ip, ts);
 CREATE TABLE IF NOT EXISTS ip_notes (
   ip      TEXT PRIMARY KEY,
   name    TEXT NOT NULL,
+  hide    INTEGER NOT NULL DEFAULT 0,  -- 1이면 통계에서 숨김(내 IP 등)
   updated INTEGER NOT NULL
 );
 

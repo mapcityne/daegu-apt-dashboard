@@ -51,14 +51,18 @@ CLICK_JS = (
 
 def tracker_head(url: str) -> str:
     """자체 접속 기록(tracker/worker.js): 페이지 열람과 사이트 안 링크 클릭을 운영자 서버로 보낸다.
-    IP·시각은 서버가 받는 순간 기록하므로 여기서는 페이지·누른 메뉴만 보낸다. 쿠키 없음."""
+    IP·시각·대략적 위치·통신사·기기(User-Agent)는 서버가 받는 순간 기록하고, 여기서는 페이지·누른 메뉴와
+    화면 크기·언어·시간대만 보낸다. 쿠키·기기 식별자는 쓰지 않는다."""
     url = (url or "").rstrip("/")
     if not re.fullmatch(r"https://[a-z0-9.-]+(/[a-z0-9/_-]*)?", url):
         return ""
     return ("<script>(function(){var E='" + url + "/e';"
             "function send(o){o.p=location.pathname;try{var b=JSON.stringify(o);"
             "if(!(navigator.sendBeacon&&navigator.sendBeacon(E,b)))fetch(E,{method:'POST',body:b,keepalive:true});}catch(e){}}"
-            "send({t:'view',r:document.referrer.slice(0,200)});"
+            "var v={t:'view',r:document.referrer.slice(0,200)};"
+            "try{v.sc=screen.width+'x'+screen.height;v.vp=innerWidth+'x'+innerHeight;v.dpr=devicePixelRatio;"
+            "v.tz=Intl.DateTimeFormat().resolvedOptions().timeZone;v.l=navigator.language;v.tp=navigator.maxTouchPoints;}catch(e){}"
+            "send(v);"
             "document.addEventListener('click',function(ev){var a=ev.target.closest&&ev.target.closest('a[href]');"
             "if(!a||a.host!==location.host||a.closest('.ad,.ad-slot,ins,.coupang'))return;"
             "var m=a.closest('header,nav,aside,footer,.crumb,.subnav,.hero'),s='';"

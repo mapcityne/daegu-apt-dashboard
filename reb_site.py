@@ -19,12 +19,15 @@ def e(x):
     return escape(str(x))
 
 
-def load():
-    """→ 코드×주 지수 표(열은 주, 오래된 순). 파일이 없으면 None."""
+def load(kind="매매", groups=False):
+    """→ 코드×주 지수 표(열은 주, 오래된 순). 파일이 없으면 None. kind: 매매/전세, groups: 권역(X:…) 포함."""
     f = OUT_DIR / "ext_reb_weekly.parquet"
     if not f.exists():
         return None
     d = pd.read_parquet(f)
+    if "종류" in d.columns:
+        d = d[d["종류"] == kind]
+    d = d[~d["코드"].astype(str).str.startswith("X:")] if not groups else d
     d["주"] = pd.to_datetime(d["주"])
     P = d.pivot_table(index="코드", columns="주", values="지수", aggfunc="mean").sort_index(axis=1)
     return P if P.shape[1] >= 2 else None

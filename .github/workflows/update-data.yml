@@ -62,7 +62,11 @@ jobs:
         timeout-minutes: 20
         env:
           REB_API_KEY: ${{ secrets.REB_API_KEY }}
-        run: python -u reb.py
+        run: |
+          # 지난번 주간 시세 파일을 data 브랜치에서 가져와 최근 몇 주만 이어 받는다
+          git fetch -q --depth 1 origin refs/heads/data:refs/remotes/origin/data || true
+          git show origin/data:ext_reb_weekly.parquet > data/out/ext_reb_weekly.parquet 2>/dev/null || rm -f data/out/ext_reb_weekly.parquet
+          python -u reb.py
 
       - name: 집계
         run: python -u build.py

@@ -800,10 +800,25 @@ class Site:
     def finish(self):
         self.related_nat()
         lm = f"<lastmod>{self.lastmod}</lastmod>" if getattr(self, "lastmod", "") else ""
-        urls = "".join(f"<url><loc>{self.url(p)}</loc>{lm}</url>" for p in self.pages)
+        # 사이트맵을 페이지 종류별로 나누고 sitemap.xml은 색인(sitemapindex)으로 둔다.
+        # 서치 콘솔이 하위 사이트맵마다 '제출됨/색인됨'을 따로 보여 줘서 단지(c/)·지역(r/) 페이지의
+        # 색인 비율을 따로 볼 수 있다. 제출 주소(sitemap.xml)·robots.txt는 그대로.
+        groups = {"sitemap-main.xml": [], "sitemap-region.xml": [], "sitemap-complex.xml": []}
+        for p in self.pages:
+            k = "sitemap-complex.xml" if p.startswith("c/") else "sitemap-region.xml" if p.startswith("r/") else "sitemap-main.xml"
+            groups[k].append(p)
+        idx = []
+        for name, ps in groups.items():
+            if not ps:
+                continue
+            urls = "".join(f"<url><loc>{self.url(p)}</loc>{lm}</url>" for p in ps)
+            (self.out / name).write_text(
+                f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                f"{urls}</urlset>", encoding="utf-8")
+            idx.append(f"<sitemap><loc>{self.base_url}/{name}</loc>{lm}</sitemap>")
         (self.out / "sitemap.xml").write_text(
-            f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-            f"{urls}</urlset>", encoding="utf-8")
+            f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f"{''.join(idx)}</sitemapindex>", encoding="utf-8")
         admin_path = os.environ.get("ADMIN_PATH", "ljh.html").strip("/")
         tracker = os.environ.get("TRACKER_URL", "").rstrip("/")
         robots = f"User-agent: *\nAllow: /\n"

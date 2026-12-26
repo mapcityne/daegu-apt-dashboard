@@ -53,9 +53,26 @@ def trade_periods(t_px, end, sido, pool=None):
             pool.setdefault(key, []).append(ch.values)
         sg = b.drop_duplicates("평형키").set_index("평형키")["시군구코드"].astype(str)
         for code, v in [(sido, ch)] + list(ch.groupby(sg.reindex(ch.index).values)):
-            out.setdefault(code, {})[key] = float(v.median()) if len(v) >= MIN_PAIRS else np.nan
-            out[code][key + "_n"] = int(len(v))
+            r = out.setdefault(code, {})
+            r[key] = float(v.median()) if len(v) >= MIN_PAIRS else np.nan
+            r[key + "_n"] = int(len(v))
+            if len(v) >= MIN_PAIRS:
+                r[key + "_lo"], r[key + "_hi"] = boot_ci(v.values)
     return out
+
+
+_RNG = np.random.default_rng(20261226)
+
+
+def boot_ci(v, b=300):
+    """중위값의 95% 범위(부트스트랩): 같은 단지·면적 변동률을 다시 뽑아 중위값을 b번 계산."""
+    v = np.asarray(v, dtype=float)
+    n = len(v)
+    if n > 4000:  # 큰 표본은 일부만 뽑아도 범위가 같다
+        v = _RNG.choice(v, 4000, replace=False)
+        n = 4000
+    med = np.median(v[_RNG.integers(0, n, (b, n))], axis=1)
+    return float(np.percentile(med, 2.5)), float(np.percentile(med, 97.5))
 
 
 def pool_national(pool):
@@ -64,7 +81,26 @@ def pool_national(pool):
         a = np.concatenate(arrs) if arrs else np.array([])
         r[key] = float(np.median(a)) if len(a) >= MIN_PAIRS else np.nan
         r[key + "_n"] = int(len(a))
+        if len(a) >= MIN_PAIRS:
+            r[key + "_lo"], r[key + "_hi"] = boot_ci(a)
     return r
+
+
+def tcell(ctx, code, key):
+    """실거래 숫자 칸: 표본 수·95% 범위를 말풍선으로, 범위가 0을 넘나들면 '판단 유보'(흐리게), 최근 값은 잠정."""
+    v = trade_val(ctx, code, key)
+    if key not in ("1주", "1개월"):
+        h = pc(v, 1)
+        return f'<span class="pre" title="월간 지수, 기준월은 신고기한 전 잠정치">{h}</span>' if v is not None and pd.notna(v) else h
+    t = ctx.TM.get(code) or {}
+    n = t.get(key + "_n", 0)
+    if v is None or pd.isna(v):
+        return f'<span class="na" title="비교할 같은 단지·면적 {n}곳 (30곳 미만이라 값을 내지 않음)">-</span>'
+    lo, hi = t.get(key + "_lo"), t.get(key + "_hi")
+    unsure = lo is not None and lo < 0 < hi
+    tip = f"비교 {n:,}곳 · 95% 범위 {lo:+.1f}~{hi:+.1f}% · 신고기한 전 잠정" + (" · 범위가 0을 넘나들어 판단 유보" if unsure else "")
+    return f'<span class="pre{" unsure" if unsure else ""}" title="{e(tip)}">{pc(v, 1)}</span>'
+
 
 
 def reb_metrics(P, code):
@@ -189,7 +225,7 @@ def compare_table(rows, ctx, cls=""):
             continue
         cells = []
         for key, _, _, _ in PERIODS:
-            cells.append(f"<td class='src-r'>{pc(rm.get(key))}</td><td class='src-t'>{pc(tv[key], 1)}</td>")
+            cells.append(f"<td class='src-r'>{pc(rm.get(key))}</td><td class='src-t'>{tcell(ctx, code, key)}</td>")
         nm = f'<a href="{href}">{e(name)}</a>' if href else e(name)
         body.append(f"<tr><td>{nm}</td>{''.join(cells)}</tr>")
     if not body:
@@ -198,7 +234,8 @@ def compare_table(rows, ctx, cls=""):
             '<p class="cmp-note"><b class="src-r">부동산원</b>: 주간 표본 시세 조사의 1주·4주·13주·52주 변동. '
             '<b class="src-t">실거래</b>: 이번 주·1개월은 최근 7일·30일 계약을 바로 앞 같은 길이 기간과 같은 단지·같은 면적끼리 '
             '비교한 변동률의 중위값, 3개월·1년은 월간 동일단지 가격지수 변동. '
-            f'비교 단지·면적이 {MIN_PAIRS}곳 미만이면 -로 둡니다. 최근 계약·최근 월은 신고기한(30일) 전이라 바뀔 수 있습니다. '
+            f'비교 단지·면적이 {MIN_PAIRS}곳 미만이면 -로 둡니다. 실거래 숫자에 마우스를 올리면 비교 단지 수와 95% 범위가 보이고, '
+            '범위가 0을 넘나드는 값은 흐리게(판단 유보) 표시합니다. 점선 밑줄은 신고기한(30일) 전 잠정치입니다. '
             '<a href="/index.html#basis">작성 기준 전체</a></p>')
 
 
@@ -370,6 +407,7 @@ h1 .q{font-size:15px}.cmp .basis th{font-size:11px;font-weight:400;color:#5b6472
 .kpis em{display:block;font-style:normal;font-size:11px;color:#7b8494}.duo .rows.two{margin-top:10px}.duo .rows.two>div{display:block;padding:0;border:0}
 .def td,.def th{text-align:left;vertical-align:top;white-space:normal;font-size:13px;line-height:1.55}.board-h{font-size:15px;color:#5b6472;font-weight:500;margin:18px 0 0}
 .lead.gap{background:#fff8e6;border-radius:10px;padding:10px 14px}
+.pre{border-bottom:1px dotted #9aa6b8;cursor:help}.unsure{opacity:.45}
 @media(max-width:640px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.duo .rows{grid-template-columns:1fr}}
 </style>"""
 
@@ -586,11 +624,11 @@ def home_top(ctx, sido_short, sgg_codes, x):
                  f"같은 길이 기간과 비교한 변동률의 중위값(비교 단지·면적 {MIN_PAIRS}곳 미만이면 -), 3개월·1년은 월간 동일단지 "
                  "가격지수 변동입니다.")
              + f'</h2><span class="tag">{d(end)} 계약까지 · 매일 갱신</span></div><div class="kpis">'
-             + kpi("전국 이번 주", pc(t00.get("1주"), 1), c7) + kpi("1개월", pc(t00.get("1개월"), 1), c30)
-             + kpi("3개월", pc(Y3.get("00"), 1), f"지수 {m3}") + kpi("1년", pc(Y1.get("00"), 1), f"지수 {m12}") + "</div>"
+             + kpi("전국 이번 주", tcell(ctx, "00", "1주"), c7) + kpi("1개월", tcell(ctx, "00", "1개월"), c30)
+             + kpi("3개월", tcell(ctx, "00", "3개월"), f"지수 {m3}") + kpi("1년", tcell(ctx, "00", "1년"), f"지수 {m12}") + "</div>"
              + (spark(x["nat_idx"], "#c0362c", "전국 실거래 동일단지 가격지수 최근 1년", 13) if x.get("nat_idx") is not None else "")
              + "<h3>시도별 · 1개월(30일) / 3개월(월간 지수)</h3>"
-             + rows([(f"r/{c}.html", sido_short[c], pc((TM.get(c) or {}).get("1개월"), 1), pc(Y3[c], 1)) for c in sido_r])
+             + rows([(f"r/{c}.html", sido_short[c], tcell(ctx, c, "1개월"), tcell(ctx, c, "3개월")) for c in sido_r])
              + '<div class="rows two"><div><h3>3개월(월간 지수) 많이 오른 곳</h3>' + _top(Y3d, tsg, "3개월", ctx.full, d=1)
              + '</div><div><h3>3개월(월간 지수) 내린 곳</h3>' + _top(Y3d, tsg, "3개월", ctx.full, rev=True, d=1) + "</div></div>"
              '<p class="foot">실제 신고된 거래를 같은 단지·같은 면적끼리 비교합니다. 정확하지만 신고까지 최대 30일 늦습니다. '
@@ -679,6 +717,11 @@ def _detail(ctx, code, name, href):
                None if trade_val(ctx, code, k) is None or pd.isna(trade_val(ctx, code, k)) else round(float(trade_val(ctx, code, k)), 1)]
            for k, *_ in PERIODS}
     jm = ctx.JM.get(code)
+    t = ctx.TM.get(code) or {}
+    for k in ("1주", "1개월"):
+        lo, hi = t.get(k + "_lo"), t.get(k + "_hi")
+        row[k].append(t.get(k + "_n", 0))
+        row[k].append(bool(lo is not None and lo < 0 < hi))
     return {"n": name, "h": href, "news": news_line(name, rm, "아파트값") if rm else "",
             "jn": news_line(name, jm, "전셋값") if jm else "", "r": row}
 
@@ -726,7 +769,7 @@ function esc(s){return String(s).replace(/[&<>"]/g,function(c){return {'&':'&amp
 function show(code){var x=D.data[code];if(!x)return;var k=['1주','1개월','3개월','1년'];
 P.innerHTML='<h3>'+esc(x.n)+'</h3>'+(x.news?'<p class="news">'+esc(x.news)+(x.jn?'<br>'+esc(x.jn):'')+'</p>':'')
 +'<table><thead>'+H+'</thead><tbody><tr><td>부동산원</td>'+k.map(function(i){return '<td>'+f(x.r[i][0],2)+'</td>';}).join('')+'</tr>'
-+'<tr><td>실거래</td>'+k.map(function(i){return '<td>'+f(x.r[i][1],1)+'</td>';}).join('')+'</tr></tbody></table>'
++'<tr><td>실거래</td>'+k.map(function(i){var r=x.r[i],u=r[3]?' style="opacity:.45"':'';return '<td'+u+' title="'+(r.length>2?'비교 '+r[2]+'곳'+(r[3]?' · 95% 범위가 0을 넘나들어 판단 유보':''):'월간 지수')+'">'+f(r[1],1)+'</td>';}).join('')+'</tr></tbody></table>'
 +'<a class="go" href="'+x.h+'">'+esc(x.n)+' 자세히 보기 →</a><p class="hint">부동산원 1개월=4주·3개월=13주·1년=52주, 실거래 이번 주·1개월=7일·30일 같은 단지 비교, 3개월·1년=월간 지수 3개월 평균 비교. 다른 시군구를 누르면 바뀝니다.</p>';
 M.querySelectorAll('a.sel').forEach(function(a){a.classList.remove('sel');});var a=M.querySelector('a[data-c="'+code+'"]');if(a)a.classList.add('sel');}
 function bind(){if(window.kmapInit)window.kmapInit(M);M.querySelectorAll('figure.kmap a').forEach(function(a){var m=a.getAttribute('href').match(/(\\d{5})\\.html/);if(!m)return;a.setAttribute('data-c',m[1]);

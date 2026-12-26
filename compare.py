@@ -579,7 +579,7 @@ def home_top(ctx, sido_short, sgg_codes, x):
                   "국토교통부 아파트 매매 실거래 신고 건수(전국, 해제 거래 제외, 직거래 포함), 계약월 기준. 최근 월은 신고기한"
                   "(계약 후 30일) 전이라 잠정치이며 늘어날 수 있습니다.",
                   f"{v['거래량']:,.0f}<small>건</small>", f"전월 대비 {pc(v['전월'], 1)} · 전년 대비 {pc(v['전년'], 1)}"
-                  + (f" · 계절조정 전월 대비 {pc(x['vol_sa'], 1)}" if x.get("vol_sa") is not None else ""),
+                  + (f" · 계절조정(시범) 전월 대비 {pc(x['vol_sa'], 1)}" if x.get("vol_sa") is not None else ""),
                   "실거래" + (" · 잠정" if v.get("잠정") else "")))
     cp = x.get("comp")
     if cp:

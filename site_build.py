@@ -26,9 +26,8 @@ from regions import SIDO_SHORT, regions
 
 BASE = Path(__file__).resolve().parent
 MARK = ('<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">'
-        '<rect width="32" height="32" rx="9" fill="#3B6FD8"/><rect x="7" y="17" width="5" height="8" rx="1" fill="#fff"/>'
-        '<rect x="13.5" y="12" width="5" height="13" rx="1" fill="#fff"/><rect x="20" y="7" width="5" height="18" rx="1" '
-        'fill="#fff"/><rect x="20" y="7" width="5" height="3.5" rx="1" fill="#FF8A7A"/></svg>')
+        '<rect width="32" height="32" rx="6" fill="#1D4ED8"/><rect x="7" y="17" width="5" height="8" fill="#fff"/>'
+        '<rect x="13.5" y="12" width="5" height="13" fill="#fff"/><rect x="20" y="7" width="5" height="18" fill="#fff"/></svg>')
 REPO_URL = "https://github.com/mapcityne/daegu-apt-dashboard"
 VCOLOR = {"상승": "#C8372D", "하락": "#2160B8", "보합": "#8C96A3", "판단 보류": "#B8C0CA"}
 ARROW = {"상승": "▲", "하락": "▼", "보합": "■", "판단 보류": "·"}
@@ -670,11 +669,10 @@ class Site:
 <meta property="og:site_name" content="실거래가 리포트"><meta property="og:locale" content="ko_KR">
 <meta property="og:image" content="{self.base_url}/og.png"><meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0E1A2E">{self.verify}
+<meta name="theme-color" content="#FFFFFF">{self.verify}
 <link rel="icon" href="{up}mark.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="{up}logo-mark.png">
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@600;700&display=swap">
 <link rel="stylesheet" href="{up}style.css">
 {ld}{self.head_ads}
 </head><body>

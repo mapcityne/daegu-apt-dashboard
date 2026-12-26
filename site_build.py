@@ -737,21 +737,29 @@ class Site:
             target = (up or "./") if href == "index.html" else up + href
             return f'<a class="{(cls + on).strip()}" href="{target}"{cur}>{e(text)}</a>'
 
-        main_links = [("index.html", "전국 시세"), ("reports.html", "월간 시장 리포트"), ("news.html", "주요 뉴스"), ("today.html", "오늘 공개 거래"),
-                      ("stats.html", "월간 통계"), ("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위"),
-                      ("volume.html", "거래 많은 단지"), ("highs.html", "신고가 거래"), ("change.html", "오른 곳·내린 곳"),
-                      ("unsold.html", "미분양 현황")] + ([("weekly.html", "주간 시세 동향"), ("map.html", "시세 지도")] if getattr(self, "has_weekly", False) else [])
-        out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">',
-               '<p class="side-h">시세 보기</p><ul class="tree">'
-               + "".join(f"<li>{link(h, t)}</li>" for h, t in main_links) + "</ul>",
-               '<p class="side-h">지역별 시세</p><ul class="tree">']
+        wk = getattr(self, "has_weekly", False)
+        # 정책 담당자·기자가 보는 순서: 지금 시장 → 가격 흐름 → 거래·공급 → 단지 순위 → 지역 → 기준
+        groups = [
+            ("지금 시장", [("index.html", "전국 상황판")] + ([("map.html", "시세 지도"), ("weekly.html", "주간 시세 (부동산원)")] if wk else [])
+             + [("news.html", "기사용 주요 숫자"), ("reports.html", "월간 시장 리포트")]),
+            ("가격 흐름", [("stats.html", "월간 통계 (실거래)"), ("change.html", "오른 곳·내린 곳"), ("highs.html", "신고가 거래")]),
+            ("거래·공급", [("today.html", "오늘 공개된 거래"), ("volume.html", "거래 많은 단지"), ("unsold.html", "미분양")]),
+            ("단지 순위", [("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위")]),
+        ]
+        out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">']
+        for gname, items in groups:
+            out.append(f'<p class="side-h">{e(gname)}</p><ul class="tree">' + "".join(f"<li>{link(h, t)}</li>" for h, t in items) + "</ul>")
+        out.append('<p class="side-h">지역별 시세</p><ul class="tree">')
         for sido, short, subs in getattr(self, "tree", []):
             op = " open" if sido == cur_sido else ""
             kids = "".join(f"<li>{link(f'r/{c}.html', nm)}</li>" for c, nm in subs)
             out.append(f'<li><details{op}><summary>{e(short)}</summary><ul>'
                        f'<li>{link(f"r/{sido}.html", f"{short} 전체", "all")}</li>{kids}</ul></details></li>')
-        out.append('</ul><p class="side-h">안내</p><ul class="tree">'
-                   f'<li>{link("about.html", "기준 안내")}</li><li>{link("privacy.html", "개인정보처리방침")}</li>'
+        out.append('</ul><p class="side-h">기준·자료</p><ul class="tree">'
+                   + (f'<li><a href="{up or "./"}#basis">숫자 작성 기준</a></li>' if wk else "")
+                   + f'<li>{link("about.html", "데이터 출처·방법")}</li>'
+                   f'<li><a href="{up}data/region_period.csv" download>표 데이터 내려받기 (CSV)</a></li>'
+                   f'<li>{link("privacy.html", "개인정보처리방침")}</li>'
                    '</ul></nav></aside>')
         return "".join(out)
 

@@ -20,6 +20,7 @@ import ads
 import analysis as A
 import briefing as B
 import compare as C
+import policy_idx as PI
 import reb_site as REB
 import site_stats as ST
 from common import OUT_DIR, enrich
@@ -1722,11 +1723,15 @@ def main():
     vol_all = []  # 전국 거래 많은 단지 페이지용 최근 약 16개월 거래(해제 제외, 직거래 포함)
 
     sido_rows, sido_first = [], {}
+    PX, nat_frames = {}, []
     for sido in SIDO_SHORT:
         if not (OUT_DIR / f"trades_{sido}.parquet").exists():
             continue
         recent, pc, last, q3, raw, t_all, t_px = load_sido(sido, ref)
         TM.update(C.trade_periods(t_px, data_end, sido, t_pool))  # 실거래 이번 주·1개월·3개월
+        # 정책 판단용 보조 지수: 반복매매·가치가중·가격대별 (전국은 루프 뒤에 모아서)
+        PX[sido] = {"fe": idx_g.get(sido), "w": PI.weighted_indices(t_px), "rs": PI.repeat_sales(t_px)}
+        nat_frames.append(t_px[["평형키", "계약월", "거래금액", "층"]])
         cx_by_sgg = complex_pages(site, sido, SIDO_SHORT[sido], t_all, t_px, pc, last,
                                   f"{ref:%Y년 %m월} 기준 · 갱신 {meta['생성'][:10]}")
         new = fresh.pick(raw, last)
@@ -1963,7 +1968,45 @@ def main():
         fb = focus_base(sd, excl)
         pres[c] = {lb: period_row(fb, data_end, d) for lb, d in PERIODS}
     TM["00"] = C.pool_national(t_pool)
+    nf = pd.concat(nat_frames)
+    PX["00"] = {"fe": idx_g.get("00"), "w": PI.weighted_indices(nf), "rs": PI.repeat_sales(nf)}
+    del nf, nat_frames
     hx = {"gen": gen, "data_end": data_end, "nat_idx": idx_g.get("00"), "nat_y1": nat.get("1년")}
+    # 신고 지연: 오늘 새로 공개된 거래의 공개까지 걸린 날을 쌓고, 최근 계약의 신고 완료율 추정
+    try:
+        new_all = pd.concat([v[0][["계약일자"]] for v in fresh_by_sido.values() if len(v[0])]) if fresh_by_sido else None
+        PI.log_lags(fresh.dir, gen, new_all)
+        curve, lag_days = PI.completion_curve(fresh.dir)
+        if curve is not None:
+            mtd = int(data_end.day)
+            cnt_m = sum(int(vc.get(data_end.to_period("M").to_timestamp(), 0)) for vc in nat_cnt)
+            hx["comp"] = {"7": PI.window_completion(curve, 7), "30": PI.window_completion(curve, 30),
+                          "days": lag_days, "월": data_end.to_period("M").to_timestamp(), "월누계": cnt_m,
+                          "월완료": PI.window_completion(curve, mtd)}
+    except Exception as ex:  # noqa: BLE001  보조 지표라 실패해도 사이트는 만든다
+        print("신고 지연 추정 건너뜀:", ex)
+    # 계절조정 거래량(시범)
+    try:
+        vol = pd.concat(nat_cnt, axis=1).sum(axis=1).sort_index()
+        if sm is not None:
+            sa = PI.seasonal_adjust(vol[vol.index <= sm])
+            if sa is not None and len(sa) >= 2:
+                hx["vol_sa"] = (sa.iloc[-1] / sa.iloc[-2] - 1) * 100
+    except Exception as ex:  # noqa: BLE001
+        print("계절조정 건너뜀:", ex)
+    # 선행성 검증: 부동산원 월말 지수 vs 실거래 월간 지수의 월 변동 상관
+    LL = []
+    if RG is not None:
+        for code, nm in [("00", "전국"), ("11", "서울"), ("41", "경기"), ("28", "인천"), ("26", "부산"), ("27", "대구"),
+                         ("11680", "서울 강남구"), ("11710", "서울 송파구")]:
+            if code in RG.index and code in idx_g:
+                rb = RG.loc[code].dropna()
+                rb.index = pd.to_datetime(rb.index)
+                rb = rb.resample("MS").last().pct_change() * 100
+                tr = idx_g[code].pct_change() * 100
+                tr.index = pd.to_datetime(tr.index)
+                rb, tr = rb[rb.index < ref], tr[tr.index < ref]
+                LL.append((nm, PI.lead_lag(rb, tr)))
     if sm is not None and sm in nat_m.index:
         hx["vol"] = {"월": sm, "거래량": nat_m.at[sm, "거래량"], "전월": nat_m.at[sm, "거래량_전월"], "전년": nat_m.at[sm, "거래량_전년"],
                      "잠정": "잠정" in str(nat_m.at[sm, "상태"])}
@@ -1986,6 +2029,10 @@ def main():
     top = C.home_top(CX, SIDO_SHORT, list(reg["sggcd"]), hx) if RM else ""
     if top and ex_first:
         top = C.explorer(CX, SIDO_SHORT, ex_first) + top
+    if top:
+        up_share = {c: v for c, v in stats.set_index("코드")["상승비율"].items() if pd.notna(v)}
+        top += C.policy_section(PX, [("00", "전국", None)] + [(c, SIDO_SHORT[c], f"r/{c}.html") for c in SIDO_SHORT if c in PX],
+                                ref, up_share, SIDO_SHORT) + C.leadlag_section(LL)
     body = [(C.EX_CSS + top + C.BOARD_CSS + C.CSS + C.MAP_JS + '<section class="home">') if top else
             (f'<section class="home"><p class="dateline">{gen:%Y년 %-m월 %-d일} 갱신 · 국토교통부 실거래가 '
              f'{meta["거래수"] / 1e4:,.0f}만 건, 전국 {n_sgg}개 시군구</p>'

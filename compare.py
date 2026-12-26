@@ -578,8 +578,19 @@ def home_top(ctx, sido_short, sgg_codes, x):
         T.append((f"⑤ 거래량 · {v['월']:%-m월}",
                   "국토교통부 아파트 매매 실거래 신고 건수(전국, 해제 거래 제외, 직거래 포함), 계약월 기준. 최근 월은 신고기한"
                   "(계약 후 30일) 전이라 잠정치이며 늘어날 수 있습니다.",
-                  f"{v['거래량']:,.0f}<small>건</small>", f"전월 대비 {pc(v['전월'], 1)} · 전년 대비 {pc(v['전년'], 1)}",
+                  f"{v['거래량']:,.0f}<small>건</small>", f"전월 대비 {pc(v['전월'], 1)} · 전년 대비 {pc(v['전년'], 1)}"
+                  + (f" · 계절조정 전월 대비 {pc(x['vol_sa'], 1)}" if x.get("vol_sa") is not None else ""),
                   "실거래" + (" · 잠정" if v.get("잠정") else "")))
+    cp = x.get("comp")
+    if cp:
+        est = cp["월누계"] / cp["월완료"] if cp.get("월완료") else None
+        T.append(("신고 완료 추정 · 최근 계약",
+                  f"매일 새로 공개되는 거래의 '계약 후 공개까지 걸린 날'을 {cp['days']}일치 쌓아 만든 곡선으로, 최근 계약 중 이미 신고된 "
+                  "비율을 추정합니다. 낮을수록 그 기간 숫자가 나중에 많이 바뀔 수 있습니다. 쌓인 날이 짧으면 오차가 큽니다.",
+                  f"{cp['7'] * 100:.0f}% <small>/</small> {cp['30'] * 100:.0f}%",
+                  "이번 주(7일) / 1개월(30일) 계약 중 신고된 비율"
+                  + (f" · {cp['월']:%-m월} 확정 거래량 예상 약 {est:,.0f}건(지금 {cp['월누계']:,}건)" if est else ""),
+                  f"실거래 · 공개 기록 {cp['days']}일치"))
     if hi:
         T.append(("⑥ 과열 신호 · 서울 신고가 비중",
                   f"최근 30일({d(hi['시작'])}~{d(hi['끝'])}) 서울 매매 {hi['거래']:,}건(해제·직거래 제외) 중 같은 단지·같은 면적의 이전 "
@@ -674,6 +685,17 @@ def basis_section(ctx):
          "월간 동일단지 가격지수(로그 거래가 = 단지·면적 고정효과 + 월 효과로 추정, 반복매매와 같은 원리)의 "
          "최근 3개월 평균 ÷ 3개월 전(1년은 12개월 전) 3개월 평균 − 1."
          + (f" 기준월 {ctx.ref:%Y년 %-m월}." if ctx.ref is not None else ""), "기준월은 신고기한 전 잠정치."),
+        ("반복매매 지수", "실거래가",
+         "같은 단지·면적·층그룹(1~2층 / 3층 이상)의 연속된 두 거래를 한 쌍으로 월 효과를 추정(부동산원 실거래가격지수와 같은 모형). "
+         "1차 추정 잔차의 크기를 거래 간격에 회귀해, 간격이 긴 쌍의 가중을 낮춰 다시 추정(Case-Shiller식).", "점 대 점 월 비교."),
+        ("가치가중 지수", "실거래가", "단지·면적 대표 가격(로그 중위)의 지수함수를 가중치로 같은 단지 비교 지수를 추정. 비싼 집 변동이 더 크게 반영됨.",
+         "자산가치·가계부채 판단용."),
+        ("가격대별 지수", "실거래가", "지역 안 단지·면적을 대표 가격으로 3등분(저가·중가·고가)해 각각 지수 계산.", "한 등분 거래가 적은 달은 비움."),
+        ("연율", "실거래가", "3개월 변동을 1년으로 환산: (1 + 3개월 변동)^4 − 1.", "짧은 기간 변동을 키워 보이므로 참고용."),
+        ("신고 완료 추정", "실거래가 공개 기록", "매일 처음 공개된 거래의 '공개일 − 계약일' 분포로 누적 신고 비율 곡선을 만들고, 최근 7일·30일 계약의 평균 완료율을 계산.",
+         "공개 기록이 쌓일수록 정확해짐."),
+        ("계절조정 거래량", "실거래가", "월별 거래량에 STL(주기 12개월)을 적용해 계절 성분을 뺀 뒤 전월과 비교.", "자료가 3년 남짓이라 시범."),
+        ("선행성 검증", "부동산원·실거래", "부동산원 월말 지수와 실거래 월간 지수의 월 변동 상관을 시차 −1·0·+1개월로 계산.", "기준월(잠정) 제외."),
         ("오른 곳·내린 곳", "부동산원 주간 지수", "주간 지수가 있는 시군구 중 이번 주 +0.01% 이상 / −0.01% 이하.", "주간 지수가 없는 시군구는 세지 않음."),
         ("신고가 비중", "실거래가", "기간 내 거래 중 같은 단지·면적의 이전 날짜 최고가를 넘은 거래 비중.", "2023년 12월 이후 거래만, 이전 거래 2건 이상일 때."),
         ("거래량", "실거래가", "계약월 기준 신고 건수(해제 제외, 직거래 포함).", "최근 월은 잠정치."),
@@ -778,3 +800,63 @@ bind();
 document.querySelectorAll('.ex-sido button').forEach(function(b){b.addEventListener('click',function(){var sd=b.dataset.sd;
 document.querySelectorAll('.ex-sido button').forEach(function(x){x.setAttribute('aria-pressed',x===b?'true':'false');});
 fetch('maps/'+sd+'.json').then(function(r){return r.json();}).then(function(j){D=j;cur=sd;M.innerHTML=j.fig;bind();}).catch(function(){location.href='r/'+sd+'.html#reb';});});});})();</script>"""
+
+
+# ───────────────────────── 정책 판단용 보조 지수 ─────────────────────────
+def policy_section(PX, rows, ref, up_share, sido_short):
+    """PX: 코드→{"fe","rs","w"}(월 지수), rows: [(코드, 이름, 링크)]. 점 대 점 월 변동으로 통일."""
+    import policy_idx as PI
+    if not PX or ref is None:
+        return ""
+    head = ("<tr><th rowspan='2'>지역</th><th colspan='3'>거래 기준(지금 지수)</th><th colspan='2'>반복매매</th>"
+            "<th colspan='2'>가치가중</th><th colspan='3'>가격대별 1년</th><th rowspan='2'>1년 오른<br>단지 비중</th></tr>"
+            "<tr><th>3개월</th><th>연율</th><th>1년</th><th>3개월</th><th>1년</th><th>3개월</th><th>1년</th>"
+            "<th>저가</th><th>중가</th><th>고가</th></tr>")
+    body, lines = [], []
+    for code, name, href in rows:
+        px = PX.get(code)
+        if not px:
+            continue
+        fe = PI.changes(px["fe"], ref) if px.get("fe") is not None else {}
+        rs = PI.changes(px["rs"], ref) if px.get("rs") is not None and len(px["rs"]) else {}
+        W = px.get("w")
+        wv = PI.changes(W["가치가중"], ref) if W is not None and "가치가중" in W else {}
+        tiers = {t: PI.changes(W[t], ref).get("1년") if W is not None and t in W else None for t in ("저가", "중가", "고가")}
+        us = up_share.get(code)
+        nm = f'<a href="{href}">{e(name)}</a>' if href else e(name)
+        body.append(f"<tr><td>{nm}</td><td>{pc(fe.get('3개월'), 1)}</td><td>{pc(fe.get('3개월연율'), 1)}</td><td>{pc(fe.get('1년'), 1)}</td>"
+                    f"<td>{pc(rs.get('3개월'), 1)}</td><td>{pc(rs.get('1년'), 1)}</td><td>{pc(wv.get('3개월'), 1)}</td>"
+                    f"<td>{pc(wv.get('1년'), 1)}</td>" + "".join(f"<td>{pc(tiers[t], 1)}</td>" for t in ("저가", "중가", "고가"))
+                    + f"<td>{'-' if us is None or pd.isna(us) else f'{us:.0f}%'}</td></tr>")
+        if code == "11" and W is not None and {"저가", "고가"} <= set(W):
+            lo3, hi3 = PI.changes(W["저가"], ref).get("3개월"), PI.changes(W["고가"], ref).get("3개월")
+            if pd.notna(lo3) and pd.notna(hi3):
+                lines.append(f"서울은 최근 3개월({ref - pd.DateOffset(months=3):%-m}월→{ref:%-m}월) 저가 단지 {pc(lo3, 1)}, "
+                             f"고가 단지 {pc(hi3, 1)}로 가격대에 따라 방향이 갈립니다. 비싼 집 변동을 그 값어치만큼 반영한 "
+                             f"가치가중 지수는 {pc(wv.get('3개월'), 1)}입니다.")
+    if not body:
+        return ""
+    qtxt = ("<b>거래 기준</b>: 지금 사이트 지수(거래 1건 동일 가중). <b>반복매매</b>: 같은 단지·면적·층그룹(1~2층/3층 이상)의 "
+            "연속 두 거래를 한 쌍으로 하는 부동산원 실거래가격지수 방식, 거래 간격이 길수록 가중을 낮춤(Case-Shiller식). "
+            "<b>가치가중</b>: 단지·면적의 대표 가격만큼 가중해 자산가치 변화를 봄. <b>가격대별</b>: 지역 안 단지·면적을 중위가로 "
+            "3등분. 모두 월 지수의 점 대 점 비교(3개월 = 기준월 ÷ 3개월 전 − 1), 연율 = 3개월 변동을 1년으로 환산. "
+            "<b>1년 오른 단지 비중</b>: 1년 전과 비교 가능한 단지·면적 중 오른 비율.")
+    return (f"<h2 id='policy'>정책 판단용 보조 지수{q(qtxt)}</h2><p class='sub'>같은 실거래 자료를 계산 방식만 바꿔 본 값입니다. "
+            f"기준월 {ref:%Y년 %-m월}(잠정). 방식마다 숫자가 다르면 어떤 집이 움직이는지가 다르다는 뜻입니다.</p>"
+            + (f"<p class='lead gap'>{lines[0]}</p>" if lines else "")
+            + f'<div class="tbl"><table class="cmp pol"><thead>{head}</thead><tbody>{"".join(body)}</tbody></table></div>')
+
+
+def leadlag_section(LL):
+    """선행성 검증표. LL: [(이름, {−1, 0, 1, 방향일치, n})]"""
+    rows = [(n, r) for n, r in LL if r]
+    if not rows:
+        return ""
+    tb = "".join(f"<tr><td>{e(n)}</td><td>{r[-1]:.2f}</td><td>{r[0]:.2f}</td><td>{r[1]:.2f}</td><td>{r['방향일치'] * 100:.0f}%</td>"
+                 f"<td>{r['n']}</td></tr>" for n, r in rows)
+    return ("<h2 id='leadlag'>두 지표, 어느 쪽이 먼저 움직이나" + q(
+        "월별 변동률끼리의 상관계수. 부동산원은 각 달 마지막 주 지수, 실거래는 월간 동일단지 지수. 기준월(잠정)은 뺌. "
+        "1에 가까울수록 함께 움직임. 왼쪽 칸이 크면 실거래가, 오른쪽 칸이 크면 부동산원이 먼저 움직인 것.")
+            + "</h2><p class='sub'>'시세 조사가 실거래를 앞선다'는 말이 맞는지 이 사이트 자료로 직접 확인한 결과입니다.</p>"
+            "<div class='tbl'><table class='cmp'><thead><tr><th>지역</th><th>실거래가 한 달 앞설 때</th><th>같은 달</th>"
+            "<th>부동산원이 한 달 앞설 때</th><th>방향 같은 달</th><th>개월</th></tr></thead><tbody>" + tb + "</tbody></table></div>")

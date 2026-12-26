@@ -45,21 +45,21 @@ def fetch(key, statbl, since, size=300):
     rows, page = [], 1
     ses = requests.Session()
     while True:
-        for attempt in range(6):
+        for attempt in range(10):
             try:
                 r = ses.get(URL, params={"KEY": key, "Type": "json", "STATBL_ID": statbl, "DTACYCLE_CD": "WK",
-                                              "START_WRTTIME": since, "pIndex": page, "pSize": size}, timeout=60)
+                                              "START_WRTTIME": since, "pIndex": page, "pSize": size}, timeout=(20, 90))
                 j = r.json()
                 body = j.get("SttsApiTblData")
                 if not body:
                     raise RuntimeError(f"R-ONE 응답 오류 {str(j)[:200]}")
                 break
             except Exception as ex:  # noqa: BLE001
-                if attempt == 5:
+                if attempt == 9:
                     raise
                 log(f"  재시도 {page}쪽: {type(ex).__name__}")
                 ses = requests.Session()
-                time.sleep(5 * (attempt + 1))
+                time.sleep(min(10 * (attempt + 1), 60))
         total = body[0]["head"][0]["list_total_count"]
         part = body[1]["row"] if len(body) > 1 else []
         rows += part

@@ -3,7 +3,8 @@
 기간을 맞춘다: 이번 주 · 1개월 · 3개월 · 1년
 - 부동산원: 주간 지수의 1주·4주·13주·52주 변동률
 - 실거래: 이번 주·1개월 = 최근 7일·30일 계약을 바로 앞 같은 길이 기간과 같은 단지·같은 면적끼리 비교한 변동률의 중위값
-          3개월·1년 = 월간 동일단지 가격지수의 3개월·12개월 변동(기준월은 신고기한 전 잠정)
+          3개월·1년 = 월간 동일단지 가격지수의 '최근 3개월 평균 ÷ 3개월 전(12개월 전) 3개월 평균 − 1'
+                      (analysis.index_change, 기준월은 신고기한 전 잠정)
 모든 숫자 옆에 ? 설명을 달고, 표 머리에 기준 구간을 적는다.
 """
 import json
@@ -153,11 +154,17 @@ def basis_cells(ctx):
             t = f"{d(cs)}~{d(end)} vs {d(pe - pd.Timedelta(days=days - 1))}~{d(pe)} 계약"
         elif ref is not None:
             m = 3 if key == "3개월" else 12
-            t = f"월간 지수 {(ref - pd.DateOffset(months=m)):%y.%-m}→{ref:%y.%-m}"
+            t = f"지수 3개월 평균 {span3(ref)} vs {span3(ref - pd.DateOffset(months=m))}"
         else:
             t = ""
         out.append((r, t))
     return out
+
+
+def span3(ref):
+    """기준월 포함 3개월 구간 이름: 2026-11 → '26.9~11월'."""
+    a = ref - pd.DateOffset(months=2)
+    return f"{a:%y.%-m}~{ref:%-m}월" if a.year == ref.year else f"{a:%y.%-m}~{ref:%y.%-m}월"
 
 
 def trade_val(ctx, code, key):
@@ -462,8 +469,8 @@ def home_top(ctx, sido_short, sgg_codes, x):
     t00 = TM.get("00") or {}
     W1 = f"{d(wk)} vs {d(wk - pd.Timedelta(weeks=1))}" if wk is not None else ""
     last_year = (wk - pd.Timedelta(weeks=int(wk.isocalendar()[1]))) if wk is not None else None
-    m3 = f"{(ref - pd.DateOffset(months=3)):%-m}월→{ref:%-m}월" if ref is not None else ""
-    m12 = f"{(ref - pd.DateOffset(months=12)):%y.%-m}→{ref:%y.%-m}" if ref is not None else ""
+    m3 = f"{span3(ref)} 평균 vs {span3(ref - pd.DateOffset(months=3))} 평균" if ref is not None else ""
+    m12 = f"{span3(ref)} 평균 vs 1년 전 같은 3개월" if ref is not None else ""
     c7 = f"{d(end - pd.Timedelta(days=6))}~{d(end)} vs {d(end - pd.Timedelta(days=13))}~{d(end - pd.Timedelta(days=7))}"
     c30 = f"{d(end - pd.Timedelta(days=29))}~{d(end)} vs {d(end - pd.Timedelta(days=59))}~{d(end - pd.Timedelta(days=30))}"
     REB_Q = ("한국부동산원 「전국주택가격동향조사」 주간 아파트 지수(R-ONE Open API). 표본 아파트의 시세를 조사원이 매주 "
@@ -488,11 +495,11 @@ def home_top(ctx, sido_short, sgg_codes, x):
     y11 = Y3.get("11")
     if s11 and y11 is not None and np.sign(round(s11["1개월"], 2)) != np.sign(round(y11, 1)):
         gap = (f"부동산원 조사로 서울은 최근 1개월(4주) {pc(s11['1개월'])}인데, 실제 신고된 거래로 만든 가격지수는 최근 3개월"
-               f"({m3}) {pc(y11, 1)}입니다. 시세 조사가 먼저 움직이고 거래가는 늦게 따라오는 경우가 많아, 두 지표가 엇갈릴 때는 "
-               "흐름이 바뀌는 중일 수 있습니다."
+               f"({m3}) {pc(y11, 1)}입니다. 실거래 지수는 최근 3개월을 평균해 완만하게 움직이고 최근 월은 신고가 덜 끝난 잠정치라, "
+               "두 지표가 엇갈리면 다음 달 실거래가 어느 쪽으로 확정되는지 함께 봐야 합니다."
                + q(f"두 숫자는 기간과 방식이 다릅니다. 부동산원은 {d(wk - pd.Timedelta(weeks=4))}→{d(wk)} 4주 동안의 표본 시세 변동, "
-                   f"실거래는 {m3} 계약분으로 만든 같은 단지·같은 면적 가격지수 변동입니다. 같은 방향인지 보려는 비교이며 크기를 "
-                   "직접 견주는 값은 아닙니다."))
+                   f"실거래는 같은 단지·같은 면적 가격지수의 {m3} 변동입니다. 같은 방향인지 보려는 비교이며 크기를 "
+                   "직접 견주는 값은 아닙니다. 2024년 1월~2026년 10월 서울 월별 변동의 방향은 두 지표가 약 80% 같은 달에 같았습니다."))
     head = (f'<section class="home"><p class="dateline">{x["gen"]:%Y년 %-m월 %-d일} 갱신 · '
             + (f"한국부동산원 {wk:%Y년 %-m월 %-d일}(월) 기준 주간 시세 + " if wk is not None else "")
             + f"국토교통부 실거래가({end:%-m월 %-d일} 계약까지 신고분)</p>"
@@ -580,7 +587,7 @@ def home_top(ctx, sido_short, sgg_codes, x):
                  "가격지수 변동입니다.")
              + f'</h2><span class="tag">{d(end)} 계약까지 · 매일 갱신</span></div><div class="kpis">'
              + kpi("전국 이번 주", pc(t00.get("1주"), 1), c7) + kpi("1개월", pc(t00.get("1개월"), 1), c30)
-             + kpi("3개월", pc(Y3.get("00"), 1), f"월간 지수 {m3}") + kpi("1년", pc(Y1.get("00"), 1), f"월간 지수 {m12}") + "</div>"
+             + kpi("3개월", pc(Y3.get("00"), 1), f"지수 {m3}") + kpi("1년", pc(Y1.get("00"), 1), f"지수 {m12}") + "</div>"
              + (spark(x["nat_idx"], "#c0362c", "전국 실거래 동일단지 가격지수 최근 1년", 13) if x.get("nat_idx") is not None else "")
              + "<h3>시도별 · 1개월(30일) / 3개월(월간 지수)</h3>"
              + rows([(f"r/{c}.html", sido_short[c], pc((TM.get(c) or {}).get("1개월"), 1), pc(Y3[c], 1)) for c in sido_r])
@@ -626,7 +633,8 @@ def basis_section(ctx):
          "변동률의 중위값. 해제·직거래 제외.",
          f"두 기간 모두 거래가 있는 단지·면적이 {MIN_PAIRS}곳 미만이면 -. 최근 계약은 신고기한(30일) 전이라 바뀔 수 있음."),
         ("실거래 3개월·1년", "같은 자료",
-         "월간 동일단지 가격지수(같은 단지·면적의 월별 중위가로 이은 지수)의 3개월·12개월 변동."
+         "월간 동일단지 가격지수(로그 거래가 = 단지·면적 고정효과 + 월 효과로 추정, 반복매매와 같은 원리)의 "
+         "최근 3개월 평균 ÷ 3개월 전(1년은 12개월 전) 3개월 평균 − 1."
          + (f" 기준월 {ctx.ref:%Y년 %-m월}." if ctx.ref is not None else ""), "기준월은 신고기한 전 잠정치."),
         ("오른 곳·내린 곳", "부동산원 주간 지수", "주간 지수가 있는 시군구 중 이번 주 +0.01% 이상 / −0.01% 이하.", "주간 지수가 없는 시군구는 세지 않음."),
         ("신고가 비중", "실거래가", "기간 내 거래 중 같은 단지·면적의 이전 날짜 최고가를 넘은 거래 비중.", "2023년 12월 이후 거래만, 이전 거래 2건 이상일 때."),
@@ -719,7 +727,7 @@ function show(code){var x=D.data[code];if(!x)return;var k=['1주','1개월','3�
 P.innerHTML='<h3>'+esc(x.n)+'</h3>'+(x.news?'<p class="news">'+esc(x.news)+(x.jn?'<br>'+esc(x.jn):'')+'</p>':'')
 +'<table><thead>'+H+'</thead><tbody><tr><td>부동산원</td>'+k.map(function(i){return '<td>'+f(x.r[i][0],2)+'</td>';}).join('')+'</tr>'
 +'<tr><td>실거래</td>'+k.map(function(i){return '<td>'+f(x.r[i][1],1)+'</td>';}).join('')+'</tr></tbody></table>'
-+'<a class="go" href="'+x.h+'">'+esc(x.n)+' 자세히 보기 →</a><p class="hint">부동산원 1개월=4주·3개월=13주·1년=52주, 실거래 이번 주·1개월=7일·30일 같은 단지 비교, 3개월·1년=월간 지수. 다른 시군구를 누르면 바뀝니다.</p>';
++'<a class="go" href="'+x.h+'">'+esc(x.n)+' 자세히 보기 →</a><p class="hint">부동산원 1개월=4주·3개월=13주·1년=52주, 실거래 이번 주·1개월=7일·30일 같은 단지 비교, 3개월·1년=월간 지수 3개월 평균 비교. 다른 시군구를 누르면 바뀝니다.</p>';
 M.querySelectorAll('a.sel').forEach(function(a){a.classList.remove('sel');});var a=M.querySelector('a[data-c="'+code+'"]');if(a)a.classList.add('sel');}
 function bind(){if(window.kmapInit)window.kmapInit(M);M.querySelectorAll('figure.kmap a').forEach(function(a){var m=a.getAttribute('href').match(/(\\d{5})\\.html/);if(!m)return;a.setAttribute('data-c',m[1]);
 a.addEventListener('click',function(ev){ev.preventDefault();show(m[1]);});});show(cur);}

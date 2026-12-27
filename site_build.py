@@ -785,12 +785,14 @@ class Site:
                        "author": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"}}
                 d.pop("@context")
                 d = {"@context": "https://schema.org", "@graph": [org, art, d]}
-            elif path in NAT_PAGES and len(desc) >= 50:  # 전국 통계 표: 구글 데이터세트 검색에 잡히도록 Dataset
-                org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
+            elif (path in NAT_PAGES or path.startswith("r/")) and len(desc) >= 50:
+                # 전국 통계 표·시도·시군구 페이지(월별 통계 표): 구글 데이터세트 검색에 잡히도록 Dataset
+                area = " ".join(t for t, _ in crumbs[1:]) if path.startswith("r/") else "대한민국"
+                org ={"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
                        "url": f"{self.base_url}/", "logo": f"{self.base_url}/logo-mark.png"}
                 ds = {"@type": "Dataset", "name": title.split(" | ")[0][:110],
                       "description": desc[:5000], "url": self.url(path), "inLanguage": "ko",
-                      "isAccessibleForFree": True, "spatialCoverage": {"@type": "Place", "name": "대한민국"},
+                      "isAccessibleForFree": True, "spatialCoverage": {"@type": "Place", "name": area or "대한민국"},
                       "creator": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"},
                       "isBasedOn": DATASET_SRC.get(path, DATASET_SRC[""])}
                 if getattr(self, "lastmod", ""):

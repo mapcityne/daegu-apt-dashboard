@@ -601,6 +601,9 @@ RELATED = "<!--K-RELATED-->"
 NAT_PAGES = {"stats.html": "월간 통계", "today.html": "오늘 공개 거래", "size.html": "84㎡·59㎡ 순위",
              "pyeong.html": "3.3㎡당 시세 순위", "volume.html": "거래 많은 단지", "highs.html": "신고가 거래",
              "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황", "weekly.html": "주간 시세 동향", "map.html": "시세 지도"}
+# 단지 페이지에 '이 단지가 실린 전국 통계'를 보여 줄 때 살펴보는 전국 순위 페이지(날마다 바뀌는 today는 뺌)
+NATIN = "<!--K-NATIN-->"
+NATIN_PAGES = ("size.html", "pyeong.html", "volume.html", "highs.html", "change.html")
 
 # 전국 통계 페이지 Dataset JSON-LD의 원자료(isBasedOn). 키 ""는 실거래가 기반 페이지 기본값.
 _MOLIT = {"@type": "Dataset", "name": "국토교통부 아파트 매매 실거래가 자료",
@@ -728,6 +731,38 @@ class Site:
                      f'<div class="rgrid">{cards}</div></section>') if cards else ""
             f.write_text(doc.replace(RELATED, block), encoding="utf-8")
 
+    def natin_cx(self):
+        """단지 페이지 첫 요약 끝 NATIN 자리에 '이 단지가 실린 전국 통계'(페이지·표 제목) 링크를 채운다.
+        전국 순위 페이지가 다 만들어진 뒤에야 어느 단지가 어느 표에 실렸는지 알 수 있어 마지막에 고쳐 쓴다."""
+        hits = {}
+        for path in NATIN_PAGES:
+            f = self.out / path
+            if not f.exists():
+                continue
+            m = re.search(r"<main[^>]*>(.*)</main>", f.read_text(encoding="utf-8"), re.S)
+            if not m:
+                continue
+            for sec in re.split(r"(?=<h2 id=)", m.group(1))[1:]:
+                h = re.match(r"<h2 id=['\"]([^'\"]+)['\"]>(.*?)</h2>", sec, re.S)
+                if not h:
+                    continue
+                name = re.sub(r"\s+\d+$", "", re.sub(r"<[^>]+>", "", h.group(2))).strip()
+                for k in dict.fromkeys(re.findall(r'href="c/([^"/]+)\.html"', sec)):
+                    hits.setdefault(k, []).append((path, h.group(1), name))
+        n = 0
+        for f in (self.out / "c").glob("*.html"):
+            doc = f.read_text(encoding="utf-8")
+            if NATIN not in doc:
+                continue
+            hs = hits.get(f.stem, [])[:6]
+            block = ""
+            if hs:
+                n += 1
+                block = ('<p class="natin">이 단지가 실린 전국 통계: ' + " · ".join(
+                    f'<a href="../{p}#{a}">{e(NAT_PAGES[p])} – {t}</a>' for p, a, t in hs) + "</p>")
+            f.write_text(doc.replace(NATIN, block), encoding="utf-8")
+        print(f"전국 통계에 실린 단지 페이지: {n:,}곳")
+
     def side(self, path, up):
         """왼쪽 트리 메뉴: 시세 보기 / 지역별 시세(시도 ▸ 시군구) / 안내. 지금 보는 페이지와 그 시도를 펼쳐 둔다."""
         cur_sido = path[2:4] if path.startswith(("r/", "c/")) else None
@@ -809,6 +844,7 @@ class Site:
 
     def finish(self):
         self.related_nat()
+        self.natin_cx()
         lm = f"<lastmod>{self.lastmod}</lastmod>" if getattr(self, "lastmod", "") else ""
         # 사이트맵을 페이지 종류별로 나누고 sitemap.xml은 색인(sitemapindex)으로 둔다.
         # 서치 콘솔이 하위 사이트맵마다 '제출됨/색인됨'을 따로 보여 줘서 단지(c/)·지역(r/) 페이지의
@@ -1068,7 +1104,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
         peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
         body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
-                f'<p class="why">{" ".join(lines)}</p></section>', f'<p class="stamp">{stamp}</p>',
+                f'<p class="why">{" ".join(lines)}</p>{NATIN}</section>', f'<p class="stamp">{stamp}</p>',
                 subnav([("area", "면적별 시세"), ("peak", "최고가 비교") if peak else (None, None),
                         ("pos", "동네·시군구 비교") if pos else (None, None),
                         ("month", "월별 추이"), ("floor", "층별 시세") if flo else (None, None),

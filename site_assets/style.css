@@ -125,6 +125,7 @@ p, li { max-width: 46em; }
 .hero-top, .signal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; }
 .signal { margin-top: .4rem; }
 .why { margin: .7rem 0 0; color: var(--text); }
+.natin { margin: .6rem 0 0; font-size: .86rem; color: var(--muted); overflow-wrap: anywhere; }
 .badge { font-weight: 700; white-space: nowrap; background: none !important; }
 .vpill { display: inline-block; font-size: .74rem; font-weight: 600; padding: .08rem .45rem; border-radius: 4px; white-space: nowrap; }
 .v-up { color: var(--rise); background: var(--rise-soft); }

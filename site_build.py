@@ -1047,6 +1047,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         by_sgg.setdefault(v["sgg"], []).append(k)
         by_dong.setdefault((v["sgg"], v["dong"]), []).append(k)
     q0 = last - pd.Timedelta(days=89)
+    start = t_px["계약일자"].min()  # 수집 시작(연도별 시세에서 1월부터 다 모인 연도만 쓰려고)
     # 시군구·동네 안에서의 시세 수준: 최근 3개월 전용 3.3㎡당 중위가(단지·법정동·시군구)
     q = t_px[t_px["계약일자"] > q0]
     py_cx = q.groupby("단지키").agg(sgg=("시군구코드", "first"), med=("평당가", "median"), n=("평당가", "size"))
@@ -1103,11 +1104,13 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last)
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
         peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
+        yrs = ST.year_section(g, v["main"], start, last, eok, table)  # 대표 면적 계약 연도별 시세
         body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
                 f'<p class="why">{" ".join(lines)}</p>{NATIN}</section>', f'<p class="stamp">{stamp}</p>',
                 subnav([("area", "면적별 시세"), ("peak", "최고가 비교") if peak else (None, None),
                         ("pos", "동네·시군구 비교") if pos else (None, None),
-                        ("month", "월별 추이"), ("floor", "층별 시세") if flo else (None, None),
+                        ("month", "월별 추이"), ("year", "연도별 시세") if yrs else (None, None),
+                        ("floor", "층별 시세") if flo else (None, None),
                         ("deals", "최근 거래"),
                         ("near", "주변 단지") if nrows else (None, None)]), site.ad(),
                 f"<h2 id='area'>면적별 시세</h2><p class='sub'>계약일 {last - pd.Timedelta(days=364):%Y.%m.%d}~"
@@ -1119,7 +1122,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                 f"<h2 id='month'>전용 {v['main']}㎡ 월별 거래</h2><p class='sub'>가장 많이 거래된 면적의 최근 12개월 "
                 "계약월별 거래 수와 중위·최저·최고 거래가입니다(해제·직거래 제외). 최근 한 달은 신고기한(계약 후 30일) "
                 "전이라 늘어날 수 있습니다.</p>" + table(["계약월", "거래", "중위", "최저", "최고"], mrows),
-                flo,
+                yrs, flo,
                 f"<h2 id='deals'>최근 거래 {len(rrows)}건</h2><p class='sub'>계약일이 늦은 순서입니다. 해제된 거래는 "
                 "뺐고, 직거래는 거래유형에 표시했습니다.</p>" + table(["계약일", "전용", "층", "거래가", "거래유형"], rrows)]
         if nrows:
@@ -1132,7 +1135,8 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         desc = (f"{v['nm']}({where}) 아파트 실거래가. 최근 1년 {len(gy):,}건 거래, 전용 {v['main']}㎡ 최근 "
                 f"{eok(ma['거래금액_억'].iloc[-1])}({ma['계약일자'].iloc[-1]:%Y.%m.%d})"
                 + (f", 3개월 중위 {eok(mq['거래금액_억'].median())}" if len(mq) >= 3 else "")
-                + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("층별 시세·" if flo else "") + "최근 거래 내역.")
+                + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("연도별 시세·" if yrs else "")
+                + ("층별 시세·" if flo else "") + "최근 거래 내역.")
         site.write(f"c/{k}.html", f"{v['nm']} 실거래가 ({v['sggnm']} {v['dong']}) | 실거래가 리포트", desc,
                    "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
                                    (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])

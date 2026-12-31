@@ -1137,7 +1137,10 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                 + (f", 3개월 중위 {eok(mq['거래금액_억'].median())}" if len(mq) >= 3 else "")
                 + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("연도별 시세·" if yrs else "")
                 + ("층별 시세·" if flo else "") + "최근 거래 내역.")
-        site.write(f"c/{k}.html", f"{v['nm']} 실거래가 ({v['sggnm']} {v['dong']}) | 실거래가 리포트", desc,
+        # 제목: '단지명 시세'로도 찾으므로 '시세'를 넣고, 중구·동구·남구처럼 여러 시도에 있는 시군구 이름과
+        # 같은 단지명이 섞이지 않게 시도 이름을 앞에 붙인다(세종시처럼 시군구 이름이 시도로 시작하면 생략).
+        tloc = f"{v['sggnm']} {v['dong']}" if str(v["sggnm"]).startswith(short) else f"{short} {v['sggnm']} {v['dong']}"
+        site.write(f"c/{k}.html", f"{v['nm']} 실거래가·시세 ({tloc}) | 실거래가 리포트", desc,
                    "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
                                    (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])
     return {sg: [(x, info[x]["nm"], info[x]["dong"], info[x]["n"], info[x]["main"], info[x]["last"])

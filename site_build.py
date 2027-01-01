@@ -650,7 +650,7 @@ class Site:
     def url(self, path):
         return f"{self.base_url}/" if path == "index.html" else f"{self.base_url}/{path}"
 
-    def write(self, path: str, title: str, desc: str, body: str, crumbs=None, index=True):
+    def write(self, path: str, title: str, desc: str, body: str, crumbs=None, index=True, place=None):
         depth = path.count("/")
         up = "../" * depth
         # 첫 화면 링크는 디렉터리 경로(./ 또는 ../)로 건다. /index.html 이라는 별도 URL이
@@ -663,7 +663,7 @@ class Site:
             crumb = '<nav class="crumb">' + " › ".join(
                 f'<a href="{home if h == "index.html" else up + h}">{e(t)}</a>' if h else e(t)
                 for t, h in crumbs) + "</nav>"
-        ld = self.jsonld(path, crumbs, title, desc)
+        ld = self.jsonld(path, crumbs, title, desc, place)
         doc = f"""<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -799,7 +799,7 @@ class Site:
                    '</ul></nav></aside>')
         return "".join(out)
 
-    def jsonld(self, path, crumbs, title="", desc=""):
+    def jsonld(self, path, crumbs, title="", desc="", place=None):
         """검색 결과에 경로(전국 › 시도 › 시군구)가 보이도록 BreadcrumbList, 첫 화면엔 WebSite."""
         if path == "index.html":
             org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
@@ -834,6 +834,9 @@ class Site:
                     ds["dateModified"] = self.lastmod
                 d.pop("@context")
                 d = {"@context": "https://schema.org", "@graph": [org, ds, d]}
+            elif place:  # 단지 페이지: 본문 머리에 보이는 단지명·주소를 ApartmentComplex로
+                d.pop("@context")
+                d = {"@context": "https://schema.org", "@graph": [dict(place, url=self.url(path)), d]}
         else:
             return ""
         js = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
@@ -1020,6 +1023,13 @@ def cx_name(key, name, up="../"):
     return cx_link(key, name, up) if key in CX_KEYS else e(name)
 
 
+def _mode_str(s):
+    """빈 값을 뺀 최빈값 — 같은 단지의 지번이 거래마다 조금 다를 때 대표값."""
+    s = s.dropna().astype(str).str.strip()
+    s = s[(s != "") & (s != "nan")]
+    return s.value_counts().idxmax() if len(s) else ""
+
+
 def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
     """거래가 많은 단지마다 면적별 시세·월별 추이·최근 거래를 담은 페이지(c/<단지키>.html).
     반환: {시군구코드: [(단지키, 단지명, 법정동, 1년 거래 수, 대표면적, 최근 대표면적 거래가)]} — 시군구 페이지의 링크용."""
@@ -1040,7 +1050,8 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         lm = g[g["면적타입"] == main].iloc[-1]
         l0 = g.iloc[-1]
         info[k] = dict(nm=l0["단지명"], dong=l0["법정동"], sgg=l0["시군구코드"], sggnm=l0["시군구"], n=len(g),
-                       main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max())
+                       main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max(),
+                       jibun=_mode_str(g["지번"]) if "지번" in g else "")
     by_sgg, by_dong = {}, {}
     CX_SEARCH.extend((v["n"], f"{v['nm']} ({v['sggnm']} {v['dong']})", f"c/{k}.html") for k, v in info.items())
     for k, v in info.items():
@@ -1059,6 +1070,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         gy = g[g["계약일자"] > last - pd.Timedelta(days=365)]
         built = f"{int(v['built'])}년 준공" if pd.notna(v["built"]) else ""
         where = f"{short} {v['sggnm']} {v['dong']}"
+        addr = f"{where} {v['jibun']}" if v["jibun"] else where  # 머리 표시·구조화 데이터 주소
         chg = pc_g[k].set_index("면적타입")["1년전대비"] if k in pc_g else pd.Series(dtype=float)
         # 면적별 시세
         rows, lines = [], []
@@ -1105,7 +1117,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
         peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
         yrs = ST.year_section(g, v["main"], start, last, eok, table)  # 대표 면적 계약 연도별 시세
-        body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
+        body = [f'<section class="hero card"><span class="eyebrow">{e(addr)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
                 f'<p class="why">{" ".join(lines)}</p>{NATIN}</section>', f'<p class="stamp">{stamp}</p>',
                 subnav([("area", "면적별 시세"), ("peak", "최고가 비교") if peak else (None, None),
                         ("pos", "동네·시군구 비교") if pos else (None, None),
@@ -1142,7 +1154,11 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         tloc = f"{v['sggnm']} {v['dong']}" if str(v["sggnm"]).startswith(short) else f"{short} {v['sggnm']} {v['dong']}"
         site.write(f"c/{k}.html", f"{v['nm']} 실거래가·시세 ({tloc}) | 실거래가 리포트", desc,
                    "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
-                                   (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])
+                                   (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)],
+                   place={"@type": "ApartmentComplex", "name": v["nm"], "description": desc,
+                          "address": {"@type": "PostalAddress", "addressCountry": "KR", "addressRegion": short,
+                                      "addressLocality": v["sggnm"],
+                                      "streetAddress": f"{v['dong']} {v['jibun']}".strip()}})
     return {sg: [(x, info[x]["nm"], info[x]["dong"], info[x]["n"], info[x]["main"], info[x]["last"])
                  for x in sorted(ks, key=lambda x: -info[x]["n"])] for sg, ks in by_sgg.items()}
 

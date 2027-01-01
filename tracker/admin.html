@@ -1,0 +1,31 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow"><title>k-apts 접속 기록</title><style>
+:root{--ink:#1C2A4A;--mut:#687387;--line:#E4E9F2;--bg:#F6F8FC;--blue:#3B6FD8}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 -apple-system,'Apple SD Gothic Neo','Malgun Gothic',sans-serif}
+.w{max-width:1200px;margin:0 auto;padding:16px}h1{font-size:20px;margin:8px 0 12px}h2{font-size:15px;margin:22px 0 6px}
+form{display:flex;flex-wrap:wrap;gap:8px;align-items:end;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px}
+label{font-size:12px;color:var(--mut);display:flex;flex-direction:column;gap:2px}input,select{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:8px}
+button,.b{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:7px 14px;font:inherit;text-decoration:none}
+.k{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}.k div{background:#fff;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.k b{display:block;font-size:22px}.k span{color:var(--mut);font-size:12px}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:12px}
+.t{overflow-x:auto;background:#fff;border:1px solid var(--line);border-radius:12px}table{border-collapse:collapse;width:100%}
+th,td{padding:6px 10px;border-bottom:1px solid #EEF1F6;text-align:left;white-space:nowrap;font-size:13px}th{color:var(--mut);font-weight:600;background:#FAFBFD}
+td.l{white-space:normal;max-width:360px;word-break:break-all}a{color:var(--blue)}.c{color:#B8423A}.mut{color:var(--mut)}
+</style></head><body><div class="w"><h1>k-apts 접속 기록 <span class="mut" style="font-size:13px;font-weight:400">(시각은 한국 시간, 1년 지나면 자동 삭제)</span></h1>
+<form><label>시작일<input type="date" name="from" value="2026-12-25"></label><label>종료일<input type="date" name="to" value="2026-12-25"></label>
+<label>IP<input name="ip" value="" placeholder="전체"></label>
+<label>종류<select name="kind"><option value="">전체</option><option value="view">페이지 열람</option><option value="click">메뉴 클릭</option></select></label>
+<button>보기</button><a class="b" href="?from=2026-12-25&to=2026-12-25&ip=&kind=">오늘</a><a class="b" href="/admin.csv?from=2026-12-25&to=2026-12-25&ip=&kind=">CSV 받기</a></form>
+<div class="k"><div><b>2</b><span>접속 IP 수</span></div><div><b>1</b><span>페이지 열람</span></div><div><b>2</b><span>메뉴·링크 클릭</span></div></div>
+<div class="g"><div><h2>많이 누른 메뉴</h2><div class="t"><table><tr><th>위치</th><th>메뉴</th><th>횟수</th></tr><tr><td>header</td><td class="l">대구 <span class="mut">/r/27.html</span></td><td>1</td></tr><tr><td>시도별 시세</td><td class="l">서울 <span class="mut">/r/11.html</span></td><td>1</td></tr></table></div></div>
+<div><h2>많이 본 페이지</h2><div class="t"><table><tr><th>페이지</th><th>열람</th><th>IP</th></tr><tr><td class="l">/r/27.html</td><td>1</td><td>1</td></tr></table></div></div>
+<div><h2>접속 많은 IP</h2><div class="t"><table><tr><th>IP</th><th>기록</th><th>처음</th><th>마지막</th></tr><tr><td><a href="?from=2026-12-25&to=2026-12-25&ip=1.2.3.4&kind=">1.2.3.4</a></td><td>2</td><td>12-25 00:48</td><td>12-25 00:48</td></tr><tr><td><a href="?from=2026-12-25&to=2026-12-25&ip=5.6.7.8&kind=">5.6.7.8</a></td><td>1</td><td>12-25 00:48</td><td>12-25 00:48</td></tr></table></div></div></div>
+<h2>접속 기록 (최근 500건)</h2><div class="t"><table><tr><th>일시</th><th>IP</th><th>종류</th><th>페이지</th><th>누른 메뉴</th><th>이동한 곳 / 들어온 곳</th></tr><tr><td>2026-12-25 00:48:46</td><td><a href="?from=2026-12-25&to=2026-12-25&ip=5.6.7.8&kind=">5.6.7.8</a></td><td><span class="c">클릭</span></td>
+<td class="l">/</td><td class="l">시도별 시세 › 서울</td>
+<td class="l mut">/r/11.html</td></tr><tr><td>2026-12-25 00:48:46</td><td><a href="?from=2026-12-25&to=2026-12-25&ip=1.2.3.4&kind=">1.2.3.4</a></td><td><span class="c">클릭</span></td>
+<td class="l">/r/27.html</td><td class="l">header › 대구</td>
+<td class="l mut">/r/27.html</td></tr><tr><td>2026-12-25 00:48:46</td><td><a href="?from=2026-12-25&to=2026-12-25&ip=1.2.3.4&kind=">1.2.3.4</a></td><td>열람</td>
+<td class="l">/r/27.html</td><td class="l"></td>
+<td class="l mut">https://www.google.com/</td></tr></table></div>
+</div></body></html>

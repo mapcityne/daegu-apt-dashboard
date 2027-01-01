@@ -290,6 +290,50 @@ def peak_section(g: pd.DataFrame, gy: pd.DataFrame, main, last, fmt, table, min_
             f"<p>{text}</p>" + table(["전용", "최고가(계약일·층)", "최근 거래", "3개월 중위", "최고가 대비", "3개월 신고가"], rows))
 
 
+# ───────────────────────── 단지 페이지: 연도별 시세 ─────────────────────────
+YEAR_MIN = 3  # 연도 중위가·전년 대비에 쓰는 최소 거래 수
+
+
+def year_section(g: pd.DataFrame, main, start, last, fmt, table) -> str:
+    """단지 페이지: 대표 면적의 계약 연도별 거래 수·중위·최저·최고 거래가와 전년 대비 중위가 변동.
+    g: 이 단지 전체 거래(해제·직거래 제외). 수집이 1월부터 된 연도(start 이후)와 올해만 쓰고,
+    대표 면적 거래가 YEAR_MIN건 이상인 연도가 2개 미만이면 그리지 않는다."""
+    first = pd.Timestamp(start).to_period("M").to_timestamp()
+    ma = g[g["면적타입"] == main]
+    yrs = [y for y in sorted(ma["계약일자"].dt.year.unique())
+           if pd.Timestamp(year=int(y), month=1, day=1) >= first or int(y) == last.year]
+    stat = []
+    for y in yrs:
+        b = ma[ma["계약일자"].dt.year == y]["거래금액_억"]
+        if len(b):
+            stat.append((int(y), len(b), float(b.median()), float(b.min()), float(b.max()),
+                         int((g["계약일자"].dt.year == y).sum())))
+    ok = [s for s in stat if s[1] >= YEAR_MIN]
+    if len(ok) < 2:
+        return ""
+    by_y = {s[0]: s for s in stat}
+    rows = []
+    for y, n, med, lo, hi, nall in sorted(stat, reverse=True):
+        p = by_y.get(y - 1)
+        c = (med / p[2] - 1) * 100 if p and p[1] >= YEAR_MIN and n >= YEAR_MIN else np.nan
+        cls = "up" if pd.notna(c) and c > 0 else "down" if pd.notna(c) and c < 0 else ""
+        lab = f"{y}년" + (f" <span class='muted'>(~{last:%m.%d})</span>" if y == last.year else "")
+        rows.append((f"<b>{lab}</b>", f"{n:,}건", f"<b>{fmt(med)}</b>" if n >= YEAR_MIN else "-",
+                     f'<span class="{cls}">{c:+.1f}%</span>' if pd.notna(c) else "-",
+                     fmt(lo), fmt(hi), f"{nall:,}건"))
+    path = " → ".join(f"{y}년 <b>{fmt(m)}</b>" for y, n, m, *_ in ok)
+    text = f"전용 {main}㎡ 연간 중위 거래가는 {path}입니다."
+    a, b = ok[0], ok[-1]
+    d = (b[2] / a[2] - 1) * 100
+    text += (f" {a[0]}년과 {b[0]}년 중위 거래가는 같습니다." if abs(d) < 0.05 else
+             f" {b[0]}년 중위 거래가는 {a[0]}년보다 {abs(d):.1f}% {'높' if d > 0 else '낮'}습니다.")
+    return (f"<h2 id='year'>전용 {main}㎡ 연도별 시세</h2><p class='sub'>가장 많이 거래된 면적의 계약 연도별 거래"
+            f"(해제·직거래 제외)입니다. 수집이 {first:%Y년 %-m월}부터라 1월부터 다 모인 연도와 올해만 적었고, 올해는 "
+            f"{last:%m.%d} 계약까지이며 최근 한 달은 신고기한 전이라 늘어날 수 있습니다. 중위·전년 대비는 거래 "
+            f"{YEAR_MIN}건 이상일 때만 적었고, 층·동·향에 따라 같은 면적도 가격 차이가 큽니다.</p>"
+            f"<p>{text}</p>" + table(["계약 연도", "거래", "중위", "전년 대비", "최저", "최고", "단지 전체 거래"], rows))
+
+
 
 # ───────────────────────── 전국 3.3㎡당 시세 순위 페이지 ─────────────────────────
 def _ro(w):

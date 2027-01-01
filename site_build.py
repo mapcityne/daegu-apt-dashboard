@@ -19,15 +19,17 @@ import pandas as pd
 import ads
 import analysis as A
 import briefing as B
+import compare as C
+import policy_idx as PI
+import reb_site as REB
 import site_stats as ST
 from common import OUT_DIR, enrich
 from regions import SIDO_SHORT, regions
 
 BASE = Path(__file__).resolve().parent
 MARK = ('<svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">'
-        '<rect width="32" height="32" rx="9" fill="#3B6FD8"/><rect x="7" y="17" width="5" height="8" rx="1" fill="#fff"/>'
-        '<rect x="13.5" y="12" width="5" height="13" rx="1" fill="#fff"/><rect x="20" y="7" width="5" height="18" rx="1" '
-        'fill="#fff"/><rect x="20" y="7" width="5" height="3.5" rx="1" fill="#FF8A7A"/></svg>')
+        '<rect width="32" height="32" rx="6" fill="#1D4ED8"/><rect x="7" y="17" width="5" height="8" fill="#fff"/>'
+        '<rect x="13.5" y="12" width="5" height="13" fill="#fff"/><rect x="20" y="7" width="5" height="18" fill="#fff"/></svg>')
 REPO_URL = "https://github.com/mapcityne/daegu-apt-dashboard"
 VCOLOR = {"상승": "#C8372D", "하락": "#2160B8", "보합": "#8C96A3", "판단 보류": "#B8C0CA"}
 ARROW = {"상승": "▲", "하락": "▼", "보합": "■", "판단 보류": "·"}
@@ -262,7 +264,7 @@ FOCUS = [("11", "서울", "11", ()), ("41S", "경기남부", "41", tuple(GG_NORT
          ("26", "부산", "26", ()), ("27", "대구", "27", ())]
 FOCUS_NOTE = ("경기남부: 경기도 31개 시군 중 북부 10개 시군(" + "·".join(GG_NORTH.values())
               + ")을 뺀 21개 시군")
-PERIODS = [("2주일", 14), ("1달", 30), ("2달", 60), ("3달", 90)]
+PERIODS = [("이번 주", 7), ("1개월", 30), ("2개월", 60), ("3개월", 90)]  # 부동산원 주간 발표와 같은 단위
 MIN_PAIRS = 30  # 비교 단지·면적이 이보다 적으면 변동률을 내지 않는다
 
 
@@ -418,7 +420,7 @@ def story_items(res, gen, data_end, limit=None, page=False):
                                                  f"{dspan(rr[lb]['직전시작'], rr[lb]['직전끝'])}"
                                                  f"({rr[lb]['비교']:,}곳 비교)" for lb, _ in PERIODS)
                       + ". " + PERIOD_BASIS.split(" 거래:")[0]))
-        w, m = rr["2주일"], rr["1달"]
+        w, m = rr["이번 주"], rr["1개월"]
         if w["최고"] is not None:
             t = w["최고"]
             line = (f"{dspan(w['시작'], w['끝'])} 계약된 {city} 아파트 최고가는 {t['시군구']} {t['법정동']} {t['단지명']} "
@@ -427,14 +429,14 @@ def story_items(res, gen, data_end, limit=None, page=False):
             t2 = m["최고"]
             if t2 is not None and not (t2["단지키"] == t["단지키"] and t2["계약일자"] == t["계약일자"]
                                        and t2["거래금액"] == t["거래금액"]):
-                line += (f" 최근 1달({dspan(m['시작'], m['끝'])})로 넓히면 {t2['시군구']} {t2['법정동']} {t2['단지명']} "
+                line += (f" 최근 1개월({dspan(m['시작'], m['끝'])})로 넓히면 {t2['시군구']} {t2['법정동']} {t2['단지명']} "
                          f"전용 {t2['전용면적']:.2f}㎡({int(t2['층'])}층) {won(t2['거래금액'] / 10_000)}"
                          f"({t2['계약일자']:%-m월 %-d일} 계약)이 가장 비쌌다.")
             items.append((f"{city} 최근 최고가 거래", line, f"r/{sd}.html",
                           "해제·직거래를 뺀 신고 거래 중 거래금액 최고. 신고된 실거래가 그대로"))
         items.append((f"{city} 신고가 거래",
-                      f"{city}에서 최근 2주일({dspan(w['시작'], w['끝'])}) 계약 {w['거래']:,}건 중 {w['신고가']:,}건, "
-                      f"최근 1달({dspan(m['시작'], m['끝'])}) {m['거래']:,}건 중 {m['신고가']:,}건이 같은 단지·같은 면적의 "
+                      f"{city}에서 이번 주(최근 7일, {dspan(w['시작'], w['끝'])}) 계약 {w['거래']:,}건 중 {w['신고가']:,}건, "
+                      f"최근 1개월({dspan(m['시작'], m['끝'])}) {m['거래']:,}건 중 {m['신고가']:,}건이 같은 단지·같은 면적의 "
                       "이전 최고가를 넘었다.", f"r/{sd}.html",
                       "해제·직거래 제외 신고 거래 기준. 신고가: 2023년 12월 이후 같은 단지·같은 면적의 이전 날짜 최고가를 "
                       "넘은 거래(이전 거래 2건 이상)"))
@@ -598,7 +600,19 @@ def subnav(items):
 RELATED = "<!--K-RELATED-->"
 NAT_PAGES = {"stats.html": "월간 통계", "today.html": "오늘 공개 거래", "size.html": "84㎡·59㎡ 순위",
              "pyeong.html": "3.3㎡당 시세 순위", "volume.html": "거래 많은 단지", "highs.html": "신고가 거래",
-             "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황"}
+             "change.html": "오른 곳·내린 곳", "unsold.html": "미분양 현황", "weekly.html": "주간 시세 동향", "map.html": "시세 지도"}
+# 단지 페이지에 '이 단지가 실린 전국 통계'를 보여 줄 때 살펴보는 전국 순위 페이지(날마다 바뀌는 today는 뺌)
+NATIN = "<!--K-NATIN-->"
+NATIN_PAGES = ("size.html", "pyeong.html", "volume.html", "highs.html", "change.html")
+
+# 전국 통계 페이지 Dataset JSON-LD의 원자료(isBasedOn). 키 ""는 실거래가 기반 페이지 기본값.
+_MOLIT = {"@type": "Dataset", "name": "국토교통부 아파트 매매 실거래가 자료",
+          "creator": {"@type": "Organization", "name": "국토교통부"}, "url": "https://www.data.go.kr/"}
+DATASET_SRC = {"": _MOLIT,
+               "unsold.html": {"@type": "Dataset", "name": "국토교통부 미분양주택현황(시·군·구별)",
+                               "creator": {"@type": "Organization", "name": "국토교통부"}, "url": "https://kosis.kr/"},
+               "weekly.html": {"@type": "Dataset", "name": "한국부동산원 주간 아파트 매매가격지수",
+                               "creator": {"@type": "Organization", "name": "한국부동산원"}, "url": "https://www.reb.or.kr/r-one/"}}
 
 
 def nat_card_fact(path, desc):
@@ -623,7 +637,8 @@ class Site:
         self.nat_cards = {}  # 전국 통계 페이지 경로 → 카드에 쓸 실제 숫자 한 줄(설명문에서 뽑음)
         g = lambda k: ads.conf(k)  # noqa: E731
         self.ga = ads.ga_head(g("GA_ID"))
-        self.head_ads = self.ga + ("\n" if self.ga else "") + ads.adsense_head(g("ADSENSE_CLIENT"))
+        self.tr = ads.tracker_head(g("TRACKER_URL"))
+        self.head_ads = self.ga + ("\n" if self.ga else "") + self.tr + ads.adsense_head(g("ADSENSE_CLIENT"))
         self.adfit = ads.adfit(g("ADFIT_UNIT_PC"), g("ADFIT_UNIT_MO"))
         self.coupang = ads.coupang_block(g("COUPANG_ID"), g("COUPANG_TRACKING"), g("COUPANG_TEMPLATE"))
         self.ads_txt = ads.ads_txt(g("ADSENSE_CLIENT"))
@@ -635,7 +650,7 @@ class Site:
     def url(self, path):
         return f"{self.base_url}/" if path == "index.html" else f"{self.base_url}/{path}"
 
-    def write(self, path: str, title: str, desc: str, body: str, crumbs=None, index=True):
+    def write(self, path: str, title: str, desc: str, body: str, crumbs=None, index=True, place=None):
         depth = path.count("/")
         up = "../" * depth
         # 첫 화면 링크는 디렉터리 경로(./ 또는 ../)로 건다. /index.html 이라는 별도 URL이
@@ -648,7 +663,7 @@ class Site:
             crumb = '<nav class="crumb">' + " › ".join(
                 f'<a href="{home if h == "index.html" else up + h}">{e(t)}</a>' if h else e(t)
                 for t, h in crumbs) + "</nav>"
-        ld = self.jsonld(path, crumbs)
+        ld = self.jsonld(path, crumbs, title, desc, place)
         doc = f"""<!doctype html>
 <html lang="ko"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -659,11 +674,10 @@ class Site:
 <meta property="og:site_name" content="실거래가 리포트"><meta property="og:locale" content="ko_KR">
 <meta property="og:image" content="{self.base_url}/og.png"><meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image">
-<meta name="theme-color" content="#0E1A2E">{self.verify}
+<meta name="theme-color" content="#FFFFFF">{self.verify}
 <link rel="icon" href="{up}mark.svg" type="image/svg+xml"><link rel="apple-touch-icon" href="{up}logo-mark.png">
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Serif+KR:wght@600;700&display=swap">
 <link rel="stylesheet" href="{up}style.css">
 {ld}{self.head_ads}
 </head><body>
@@ -680,7 +694,7 @@ class Site:
 <footer class="foot"><div class="shell">
 <div class="brand">{MARK}<span>실거래가 리포트</span></div>
 <p>국토교통부 아파트 매매 실거래가를 매일 새벽 받아 전국 시군구의 가격 흐름을 계산합니다.</p>
-<p>실거래가: 국토교통부(공공데이터포털). 미분양·주택 준공: 국토교통부, 인구 이동: 국가데이터처(KOSIS).
+<p>실거래가: 국토교통부(공공데이터포털). 미분양·주택 준공: 국토교통부, 인구 이동: 국가데이터처(KOSIS). 주간 시세 동향: 한국부동산원(R-ONE).
 행정구역 경계: 통계청 SGIS, vuski/admdongkor(CC BY 4.0).</p>
 <p>통계 분석에 AI를 활용했습니다. 이 사이트는 참고 자료이며 투자 판단의 근거로 정확성을 보증하지 않습니다.</p>
 <p class="links sido">{"".join(f'<a href="{up}r/{c}.html">{n}</a>' for c, n in SIDO_SHORT.items())}</p>
@@ -717,6 +731,38 @@ class Site:
                      f'<div class="rgrid">{cards}</div></section>') if cards else ""
             f.write_text(doc.replace(RELATED, block), encoding="utf-8")
 
+    def natin_cx(self):
+        """단지 페이지 첫 요약 끝 NATIN 자리에 '이 단지가 실린 전국 통계'(페이지·표 제목) 링크를 채운다.
+        전국 순위 페이지가 다 만들어진 뒤에야 어느 단지가 어느 표에 실렸는지 알 수 있어 마지막에 고쳐 쓴다."""
+        hits = {}
+        for path in NATIN_PAGES:
+            f = self.out / path
+            if not f.exists():
+                continue
+            m = re.search(r"<main[^>]*>(.*)</main>", f.read_text(encoding="utf-8"), re.S)
+            if not m:
+                continue
+            for sec in re.split(r"(?=<h2 id=)", m.group(1))[1:]:
+                h = re.match(r"<h2 id=['\"]([^'\"]+)['\"]>(.*?)</h2>", sec, re.S)
+                if not h:
+                    continue
+                name = re.sub(r"\s+\d+$", "", re.sub(r"<[^>]+>", "", h.group(2))).strip()
+                for k in dict.fromkeys(re.findall(r'href="c/([^"/]+)\.html"', sec)):
+                    hits.setdefault(k, []).append((path, h.group(1), name))
+        n = 0
+        for f in (self.out / "c").glob("*.html"):
+            doc = f.read_text(encoding="utf-8")
+            if NATIN not in doc:
+                continue
+            hs = hits.get(f.stem, [])[:6]
+            block = ""
+            if hs:
+                n += 1
+                block = ('<p class="natin">이 단지가 실린 전국 통계: ' + " · ".join(
+                    f'<a href="../{p}#{a}">{e(NAT_PAGES[p])} – {t}</a>' for p, a, t in hs) + "</p>")
+            f.write_text(doc.replace(NATIN, block), encoding="utf-8")
+        print(f"전국 통계에 실린 단지 페이지: {n:,}곳")
+
     def side(self, path, up):
         """왼쪽 트리 메뉴: 시세 보기 / 지역별 시세(시도 ▸ 시군구) / 안내. 지금 보는 페이지와 그 시도를 펼쳐 둔다."""
         cur_sido = path[2:4] if path.startswith(("r/", "c/")) else None
@@ -727,25 +773,33 @@ class Site:
             target = (up or "./") if href == "index.html" else up + href
             return f'<a class="{(cls + on).strip()}" href="{target}"{cur}>{e(text)}</a>'
 
-        main_links = [("index.html", "전국 시세"), ("reports.html", "월간 시장 리포트"), ("news.html", "주요 뉴스"), ("today.html", "오늘 공개 거래"),
-                      ("stats.html", "월간 통계"), ("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위"),
-                      ("volume.html", "거래 많은 단지"), ("highs.html", "신고가 거래"), ("change.html", "오른 곳·내린 곳"),
-                      ("unsold.html", "미분양 현황")]
-        out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">',
-               '<p class="side-h">시세 보기</p><ul class="tree">'
-               + "".join(f"<li>{link(h, t)}</li>" for h, t in main_links) + "</ul>",
-               '<p class="side-h">지역별 시세</p><ul class="tree">']
+        wk = getattr(self, "has_weekly", False)
+        # 정책 담당자·기자가 보는 순서: 지금 시장 → 가격 흐름 → 거래·공급 → 단지 순위 → 지역 → 기준
+        groups = [
+            ("지금 시장", [("index.html", "전국 상황판")] + ([("map.html", "시세 지도"), ("weekly.html", "주간 시세 (부동산원)")] if wk else [])
+             + [("news.html", "기사용 주요 숫자"), ("reports.html", "월간 시장 리포트")]),
+            ("가격 흐름", [("stats.html", "월간 통계 (실거래)"), ("change.html", "오른 곳·내린 곳"), ("highs.html", "신고가 거래")]),
+            ("거래·공급", [("today.html", "오늘 공개된 거래"), ("volume.html", "거래 많은 단지"), ("unsold.html", "미분양")]),
+            ("단지 순위", [("size.html", "84㎡·59㎡ 순위"), ("pyeong.html", "3.3㎡당 시세 순위")]),
+        ]
+        out = ['<aside class="side" id="side"><nav aria-label="사이트 메뉴">']
+        for gname, items in groups:
+            out.append(f'<p class="side-h">{e(gname)}</p><ul class="tree">' + "".join(f"<li>{link(h, t)}</li>" for h, t in items) + "</ul>")
+        out.append('<p class="side-h">지역별 시세</p><ul class="tree">')
         for sido, short, subs in getattr(self, "tree", []):
             op = " open" if sido == cur_sido else ""
             kids = "".join(f"<li>{link(f'r/{c}.html', nm)}</li>" for c, nm in subs)
             out.append(f'<li><details{op}><summary>{e(short)}</summary><ul>'
                        f'<li>{link(f"r/{sido}.html", f"{short} 전체", "all")}</li>{kids}</ul></details></li>')
-        out.append('</ul><p class="side-h">안내</p><ul class="tree">'
-                   f'<li>{link("about.html", "기준 안내")}</li><li>{link("privacy.html", "개인정보처리방침")}</li>'
+        out.append('</ul><p class="side-h">기준·자료</p><ul class="tree">'
+                   + (f'<li><a href="{up or "./"}#basis">숫자 작성 기준</a></li>' if wk else "")
+                   + f'<li>{link("about.html", "데이터 출처·방법")}</li>'
+                   f'<li><a href="{up}data/region_period.csv" download>표 데이터 내려받기 (CSV)</a></li>'
+                   f'<li>{link("privacy.html", "개인정보처리방침")}</li>'
                    '</ul></nav></aside>')
         return "".join(out)
 
-    def jsonld(self, path, crumbs):
+    def jsonld(self, path, crumbs, title="", desc="", place=None):
         """검색 결과에 경로(전국 › 시도 › 시군구)가 보이도록 BreadcrumbList, 첫 화면엔 WebSite."""
         if path == "index.html":
             org = {"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
@@ -766,6 +820,23 @@ class Site:
                        "author": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"}}
                 d.pop("@context")
                 d = {"@context": "https://schema.org", "@graph": [org, art, d]}
+            elif (path in NAT_PAGES or path.startswith("r/")) and len(desc) >= 50:
+                # 전국 통계 표·시도·시군구 페이지(월별 통계 표): 구글 데이터세트 검색에 잡히도록 Dataset
+                area = " ".join(t for t, _ in crumbs[1:]) if path.startswith("r/") else "대한민국"
+                org ={"@type": "Organization", "@id": f"{self.base_url}/#org", "name": "실거래가 리포트",
+                       "url": f"{self.base_url}/", "logo": f"{self.base_url}/logo-mark.png"}
+                ds = {"@type": "Dataset", "name": title.split(" | ")[0][:110],
+                      "description": desc[:5000], "url": self.url(path), "inLanguage": "ko",
+                      "isAccessibleForFree": True, "spatialCoverage": {"@type": "Place", "name": area or "대한민국"},
+                      "creator": {"@id": f"{self.base_url}/#org"}, "publisher": {"@id": f"{self.base_url}/#org"},
+                      "isBasedOn": DATASET_SRC.get(path, DATASET_SRC[""])}
+                if getattr(self, "lastmod", ""):
+                    ds["dateModified"] = self.lastmod
+                d.pop("@context")
+                d = {"@context": "https://schema.org", "@graph": [org, ds, d]}
+            elif place:  # 단지 페이지: 본문 머리에 보이는 단지명·주소를 ApartmentComplex로
+                d.pop("@context")
+                d = {"@context": "https://schema.org", "@graph": [dict(place, url=self.url(path)), d]}
         else:
             return ""
         js = json.dumps(d, ensure_ascii=False).replace("</", "<\\/")
@@ -776,12 +847,40 @@ class Site:
 
     def finish(self):
         self.related_nat()
+        self.natin_cx()
         lm = f"<lastmod>{self.lastmod}</lastmod>" if getattr(self, "lastmod", "") else ""
-        urls = "".join(f"<url><loc>{self.url(p)}</loc>{lm}</url>" for p in self.pages)
+        # 사이트맵을 페이지 종류별로 나누고 sitemap.xml은 색인(sitemapindex)으로 둔다.
+        # 서치 콘솔이 하위 사이트맵마다 '제출됨/색인됨'을 따로 보여 줘서 단지(c/)·지역(r/) 페이지의
+        # 색인 비율을 따로 볼 수 있다. 제출 주소(sitemap.xml)·robots.txt는 그대로.
+        groups = {"sitemap-main.xml": [], "sitemap-region.xml": [], "sitemap-complex.xml": []}
+        for p in self.pages:
+            k = "sitemap-complex.xml" if p.startswith("c/") else "sitemap-region.xml" if p.startswith("r/") else "sitemap-main.xml"
+            groups[k].append(p)
+        idx = []
+        for name, ps in groups.items():
+            if not ps:
+                continue
+            urls = "".join(f"<url><loc>{self.url(p)}</loc>{lm}</url>" for p in ps)
+            (self.out / name).write_text(
+                f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+                f"{urls}</urlset>", encoding="utf-8")
+            idx.append(f"<sitemap><loc>{self.base_url}/{name}</loc>{lm}</sitemap>")
         (self.out / "sitemap.xml").write_text(
-            f'<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
-            f"{urls}</urlset>", encoding="utf-8")
-        (self.out / "robots.txt").write_text(f"User-agent: *\nAllow: /\nSitemap: {self.base_url}/sitemap.xml\n")
+            f'<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
+            f"{''.join(idx)}</sitemapindex>", encoding="utf-8")
+        admin_path = os.environ.get("ADMIN_PATH", "ljh.html").strip("/")
+        tracker = os.environ.get("TRACKER_URL", "").rstrip("/")
+        robots = f"User-agent: *\nAllow: /\n"
+        if tracker and re.fullmatch(r"[a-z0-9._-]+", admin_path):
+            # 운영자용 바로가기: k-apts.co.kr/<admin_path> → 접속 기록 관리자 화면(비밀번호는 서버가 확인)
+            f = self.out / admin_path if admin_path.endswith(".html") else self.out / admin_path / "index.html"
+            f.parent.mkdir(parents=True, exist_ok=True)
+            f.write_text(
+                '<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow">'
+                f'<meta http-equiv="refresh" content="0;url={tracker}/admin"><title>이동 중</title></head>'
+                f'<body><a href="{tracker}/admin">관리자 화면으로 이동</a></body></html>', encoding="utf-8")
+            robots += f"Disallow: /{admin_path}\n"
+        (self.out / "robots.txt").write_text(robots + f"Sitemap: {self.base_url}/sitemap.xml\n")
         if self.ads_txt:
             (self.out / "ads.txt").write_text(self.ads_txt)
         domain = os.environ.get("SITE_DOMAIN", "").strip()
@@ -928,6 +1027,13 @@ def cx_name(key, name, up="../"):
     return cx_link(key, name, up) if key in CX_KEYS else e(name)
 
 
+def _mode_str(s):
+    """빈 값을 뺀 최빈값 — 같은 단지의 지번이 거래마다 조금 다를 때 대표값."""
+    s = s.dropna().astype(str).str.strip()
+    s = s[(s != "") & (s != "nan")]
+    return s.value_counts().idxmax() if len(s) else ""
+
+
 def cx_peak_ok(dates, since, last, n_min=CX_MIN, days=365):
     """정렬된 계약일(datetime64) 배열로, since~last 사이 어느 날을 끝으로 잡든 그 앞 days일(끝날 포함) 거래가
     n_min건 이상이었던 적이 있는지. 창 안 거래 수는 거래가 있는 날이나 since에서만 최대가 되므로 그 날들만 본다."""
@@ -993,13 +1099,15 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         lm = g[g["면적타입"] == main].iloc[-1]
         l0 = g.iloc[-1]
         info[k] = dict(nm=l0["단지명"], dong=l0["법정동"], sgg=l0["시군구코드"], sggnm=l0["시군구"], n=len(g),
-                       main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max())
+                       main=main, last=lm["거래금액_억"], built=g["건축년도"].dropna().max(),
+                       jibun=_mode_str(g["지번"]) if "지번" in g else "")
     by_sgg, by_dong = {}, {}
     CX_SEARCH.extend((v["n"], f"{v['nm']} ({v['sggnm']} {v['dong']})", f"c/{k}.html") for k, v in info.items())
     for k, v in info.items():
         by_sgg.setdefault(v["sgg"], []).append(k)
         by_dong.setdefault((v["sgg"], v["dong"]), []).append(k)
     q0 = last - pd.Timedelta(days=89)
+    start = t_px["계약일자"].min()  # 수집 시작(연도별 시세에서 1월부터 다 모인 연도만 쓰려고)
     # 시군구·동네 안에서의 시세 수준: 최근 3개월 전용 3.3㎡당 중위가(단지·법정동·시군구)
     q = t_px[t_px["계약일자"] > q0]
     py_cx = q.groupby("단지키").agg(sgg=("시군구코드", "first"), med=("평당가", "median"), n=("평당가", "size"))
@@ -1011,6 +1119,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         gy = g[g["계약일자"] > last - pd.Timedelta(days=365)]
         built = f"{int(v['built'])}년 준공" if pd.notna(v["built"]) else ""
         where = f"{short} {v['sggnm']} {v['dong']}"
+        addr = f"{where} {v['jibun']}" if v["jibun"] else where  # 머리 표시·구조화 데이터 주소
         chg = pc_g[k].set_index("면적타입")["1년전대비"] if k in pc_g else pd.Series(dtype=float)
         # 면적별 시세
         rows, lines = [], []
@@ -1056,11 +1165,13 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last)
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
         peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
-        body = [f'<section class="hero card"><span class="eyebrow">{e(where)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
-                f'<p class="why">{" ".join(lines)}</p></section>', f'<p class="stamp">{stamp}</p>',
+        yrs = ST.year_section(g, v["main"], start, last, eok, table)  # 대표 면적 계약 연도별 시세
+        body = [f'<section class="hero card"><span class="eyebrow">{e(addr)}</span><h1>{e(v["nm"])} 아파트 실거래가</h1>'
+                f'<p class="why">{" ".join(lines)}</p>{NATIN}</section>', f'<p class="stamp">{stamp}</p>',
                 subnav([("area", "면적별 시세"), ("peak", "최고가 비교") if peak else (None, None),
                         ("pos", "동네·시군구 비교") if pos else (None, None),
-                        ("month", "월별 추이"), ("floor", "층별 시세") if flo else (None, None),
+                        ("month", "월별 추이"), ("year", "연도별 시세") if yrs else (None, None),
+                        ("floor", "층별 시세") if flo else (None, None),
                         ("deals", "최근 거래"),
                         ("near", "주변 단지") if nrows else (None, None)]), site.ad(),
                 f"<h2 id='area'>면적별 시세</h2><p class='sub'>계약일 {last - pd.Timedelta(days=364):%Y.%m.%d}~"
@@ -1072,7 +1183,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
                 f"<h2 id='month'>전용 {v['main']}㎡ 월별 거래</h2><p class='sub'>가장 많이 거래된 면적의 최근 12개월 "
                 "계약월별 거래 수와 중위·최저·최고 거래가입니다(해제·직거래 제외). 최근 한 달은 신고기한(계약 후 30일) "
                 "전이라 늘어날 수 있습니다.</p>" + table(["계약월", "거래", "중위", "최저", "최고"], mrows),
-                flo,
+                yrs, flo,
                 f"<h2 id='deals'>최근 거래 {len(rrows)}건</h2><p class='sub'>계약일이 늦은 순서입니다. 해제된 거래는 "
                 "뺐고, 직거래는 거래유형에 표시했습니다.</p>" + table(["계약일", "전용", "층", "거래가", "거래유형"], rrows)]
         if nrows:
@@ -1085,10 +1196,18 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
         desc = (f"{v['nm']}({where}) 아파트 실거래가. 최근 1년 {len(gy):,}건 거래, 전용 {v['main']}㎡ 최근 "
                 f"{eok(ma['거래금액_억'].iloc[-1])}({ma['계약일자'].iloc[-1]:%Y.%m.%d})"
                 + (f", 3개월 중위 {eok(mq['거래금액_억'].median())}" if len(mq) >= 3 else "")
-                + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("층별 시세·" if flo else "") + "최근 거래 내역.")
-        site.write(f"c/{k}.html", f"{v['nm']} 실거래가 ({v['sggnm']} {v['dong']}) | 실거래가 리포트", desc,
+                + ". 면적별 시세·" + ("최고가 비교·" if peak else "") + "월별 거래·" + ("연도별 시세·" if yrs else "")
+                + ("층별 시세·" if flo else "") + "최근 거래 내역.")
+        # 제목: '단지명 시세'로도 찾으므로 '시세'를 넣고, 중구·동구·남구처럼 여러 시도에 있는 시군구 이름과
+        # 같은 단지명이 섞이지 않게 시도 이름을 앞에 붙인다(세종시처럼 시군구 이름이 시도로 시작하면 생략).
+        tloc = f"{v['sggnm']} {v['dong']}" if str(v["sggnm"]).startswith(short) else f"{short} {v['sggnm']} {v['dong']}"
+        site.write(f"c/{k}.html", f"{v['nm']} 실거래가·시세 ({tloc}) | 실거래가 리포트", desc,
                    "".join(body), [("전국", "index.html"), (short, f"r/{sido}.html"),
-                                   (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)])
+                                   (v["sggnm"], f"r/{v['sgg']}.html"), (v["nm"], None)],
+                   place={"@type": "ApartmentComplex", "name": v["nm"], "description": desc,
+                          "address": {"@type": "PostalAddress", "addressCountry": "KR", "addressRegion": short,
+                                      "addressLocality": v["sggnm"],
+                                      "streetAddress": f"{v['dong']} {v['jibun']}".strip()}})
     return {sg: [(x, info[x]["nm"], info[x]["dong"], info[x]["n"], info[x]["main"], info[x]["last"])
                  for x in sorted(ks, key=lambda x: -info[x]["n"])] for sg, ks in by_sgg.items()}
 
@@ -1680,7 +1799,22 @@ def main():
     UN = load_unsold()
     MG = load_migration()
     CP = load_completion()
+    RW = REB.load()  # 한국부동산원 주간 지수 (없으면 None)
+    # 부동산원(매매·전세, 권역 포함)과 실거래를 같은 기간으로 비교하는 데 쓰는 숫자
+    RG, RJ = REB.load("매매", groups=True), REB.load("전세", groups=True)
+    RM = {c: C.reb_metrics(RG, c) for c in (RG.index if RG is not None else [])}
+    JM = {c: C.reb_metrics(RJ, c) for c in (RJ.index if RJ is not None else [])}
+    RM, JM = {c: v for c, v in RM.items() if v}, {c: v for c, v in JM.items() if v}
+    data_end = pd.Timestamp(meta["데이터_끝"])
+    TM, t_pool = {}, {}
+    Y1 = {c: v for c, v in stats.set_index("코드")["1년"].items() if pd.notna(v)}
+    full_nm = {r.sggcd: f"{SIDO_SHORT.get(r.sidocd, '')} {r.sggnm}" for r in reg.itertuples()}
+    full_nm.update(SIDO_SHORT)
+    Y3 = {c: v for c, v in stats.set_index("코드")["3개월"].items() if pd.notna(v)}
+    CX = C.Ctx(RM, JM, TM, Y1, dict(zip(reg["sggcd"], reg["sggnm"])), full_nm, RW, Y3=Y3,
+               wk=(RG.columns[-1] if RG is not None else None), data_end=data_end, ref=ref)
     site = Site(out, a.base_url)
+    site.has_weekly = RW is not None and REB.changes(RW, "00") is not None
     site.tree = [(sd, SIDO_SHORT[sd], [(r.sggcd, r.sggnm) for r in reg[reg["sidocd"] == sd].sort_values("sggcd").itertuples()])
                  for sd in SIDO_SHORT if (OUT_DIR / f"trades_{sd}.parquet").exists()]
     site.lastmod = meta["생성"][:10]
@@ -1699,10 +1833,15 @@ def main():
     vol_all = []  # 전국 거래 많은 단지 페이지용 최근 약 16개월 거래(해제 제외, 직거래 포함)
 
     sido_rows, sido_first = [], {}
+    PX, nat_frames = {}, []
     for sido in SIDO_SHORT:
         if not (OUT_DIR / f"trades_{sido}.parquet").exists():
             continue
         recent, pc, last, q3, raw, t_all, t_px = load_sido(sido, ref)
+        TM.update(C.trade_periods(t_px, data_end, sido, t_pool))  # 실거래 이번 주·1개월·3개월
+        # 정책 판단용 보조 지수: 반복매매·가치가중·가격대별 (전국은 루프 뒤에 모아서)
+        PX[sido] = {"fe": idx_g.get(sido), "w": PI.weighted_indices(t_px), "rs": PI.repeat_sales(t_px)}
+        nat_frames.append(t_px[["평형키", "계약월", "거래금액", "층"]])
         cx_by_sgg = complex_pages(site, sido, SIDO_SHORT[sido], t_all, t_px, pc, last,
                                   f"{ref:%Y년 %m월} 기준 · 갱신 {meta['생성'][:10]}")
         new = fresh.pick(raw, last)
@@ -1749,6 +1888,12 @@ def main():
             name = f"{short} {rg['sggnm']}"
             body = [hero(rg["sggnm"], short, ss), f'<p class="stamp">{stamp}</p>', None, site.ad()]
             nav = []
+            rsec = C.region_block(CX, code, name, [], [(sido, short), ("00", "전국")], focus=code,
+                                  map_codes=list(subs["sggcd"]),
+                                  chart_html=(f'<div class="charts">{REB.chart(f"{name} 주간 아파트 매매가격지수 (최근 1년)", RW.loc[code])}</div>'
+                                              if RW is not None and code in RW.index else ""))
+            body.append(rsec)
+            nav.append(("reb", "부동산원·실거래 비교") if rsec else (None, None))
             n_sgg = new[new["시군구코드"] == code]
             if len(n_sgg):
                 nav.append(("today", "오늘 공개"))
@@ -1822,6 +1967,13 @@ def main():
         firsts.sort(key=lambda x: -x[2]["거래금액"])
         body = [hero(short, None, s), f'<p class="stamp">{stamp}</p>', None, site.ad()]
         nav = []
+        rsec = C.region_block(CX, sido, short, [(r.sggcd, r.sggnm) for r in subs.itertuples()], [("00", "전국")],
+                              map_codes=list(subs["sggcd"]),
+                              chart_html=(f'<div class="charts">{REB.chart(f"{short} 주간 아파트 매매가격지수 (최근 1년)", RW.loc[sido])}</div>'
+                                          if RW is not None and sido in RW.index else ""))
+        body.append(rsec)
+        if rsec:
+            nav.append(("reb", "지도·부동산원 비교"))
         if len(new):
             nav.append(("today", "오늘 공개"))
             body.append(f'<h2 id="today">오늘 새로 공개된 거래 · 시군구별 최고</h2><p class="sub">{gen:%Y.%m.%d} '
@@ -1896,6 +2048,10 @@ def main():
     build_highs_page(site, pd.concat(high_all), sname, last_all, stamp)
     # ── 전국 미분양 현황 페이지(KOSIS)
     build_unsold_page(site, sname, stamp)
+    # ── 주간 시세 동향 페이지(한국부동산원)
+    if site.has_weekly:
+        REB.build_page(site, RW, SIDO_SHORT, reg.set_index("sggcd")["지역명"], RELATED, site.coupang)
+        C.build_map_page(site, CX, SIDO_SHORT, reg)
     # ── 오늘 공개된 거래 페이지
     today_counts = {c: int(len(v[0])) for c, v in fresh_by_sido.items()}
     build_today_page(site, fresh, fresh_by_sido, today_counts, gen, last_all)
@@ -1921,14 +2077,81 @@ def main():
     for c, _, sd, excl in FOCUS:
         fb = focus_base(sd, excl)
         pres[c] = {lb: period_row(fb, data_end, d) for lb, d in PERIODS}
-    body = [f'<section class="home"><p class="dateline">{gen:%Y년 %-m월 %-d일} 갱신 · 국토교통부 실거래가 '
-            f'{meta["거래수"] / 1e4:,.0f}만 건, 전국 {n_sgg}개 시군구</p>'
-            f"<h1>전국 아파트값 3개월 {pct(nat.get('3개월'))}, 1년 {pct(nat.get('1년'))}</h1>"
-            f'<p class="lead">{ref:%Y년 %-m월} 기준, 같은 단지끼리 비교한 가격지수입니다. 최근 3개월 흐름은 '
-            f'<b>{e(j)}</b>{"로" if j.endswith("류") else "으로"} 판정했습니다.</p>'
-            '<p class="home-links"><a href="news.html">주요 뉴스</a><a href="today.html">오늘 공개된 거래</a><a href="stats.html">월간 통계</a>'
+    TM["00"] = C.pool_national(t_pool)
+    nf = pd.concat(nat_frames)
+    PX["00"] = {"fe": idx_g.get("00"), "w": PI.weighted_indices(nf), "rs": PI.repeat_sales(nf)}
+    del nf, nat_frames
+    hx = {"gen": gen, "data_end": data_end, "nat_idx": idx_g.get("00"), "nat_y1": nat.get("1년")}
+    # 신고 지연: 오늘 새로 공개된 거래의 공개까지 걸린 날을 쌓고, 최근 계약의 신고 완료율 추정
+    try:
+        new_all = pd.concat([v[0][["계약일자"]] for v in fresh_by_sido.values() if len(v[0])]) if fresh_by_sido else None
+        PI.log_lags(fresh.dir, gen, new_all)
+        curve, lag_days = PI.completion_curve(fresh.dir)
+        if curve is not None:
+            mtd = int(data_end.day)
+            cnt_m = sum(int(vc.get(data_end.to_period("M").to_timestamp(), 0)) for vc in nat_cnt)
+            hx["comp"] = {"7": PI.window_completion(curve, 7), "30": PI.window_completion(curve, 30),
+                          "days": lag_days, "월": data_end.to_period("M").to_timestamp(), "월누계": cnt_m,
+                          "월완료": PI.window_completion(curve, mtd)}
+    except Exception as ex:  # noqa: BLE001  보조 지표라 실패해도 사이트는 만든다
+        print("신고 지연 추정 건너뜀:", ex)
+    # 계절조정 거래량(시범)
+    try:
+        vol = pd.concat(nat_cnt, axis=1).sum(axis=1).sort_index()
+        if sm is not None:
+            sa = PI.seasonal_adjust(vol[vol.index <= sm])
+            if sa is not None and len(sa) >= 2:
+                hx["vol_sa"] = (sa.iloc[-1] / sa.iloc[-2] - 1) * 100
+    except Exception as ex:  # noqa: BLE001
+        print("계절조정 건너뜀:", ex)
+    # 선행성 검증: 부동산원 월말 지수 vs 실거래 월간 지수의 월 변동 상관
+    LL = []
+    if RG is not None:
+        for code, nm in [("00", "전국"), ("11", "서울"), ("41", "경기"), ("28", "인천"), ("26", "부산"), ("27", "대구"),
+                         ("11680", "서울 강남구"), ("11710", "서울 송파구")]:
+            if code in RG.index and code in idx_g:
+                rb = RG.loc[code].dropna()
+                rb.index = pd.to_datetime(rb.index)
+                rb = rb.resample("MS").last().pct_change() * 100
+                tr = idx_g[code].pct_change() * 100
+                tr.index = pd.to_datetime(tr.index)
+                rb, tr = rb[rb.index < ref], tr[tr.index < ref]
+                LL.append((nm, PI.lead_lag(rb, tr)))
+    if sm is not None and sm in nat_m.index:
+        hx["vol"] = {"월": sm, "거래량": nat_m.at[sm, "거래량"], "전월": nat_m.at[sm, "거래량_전월"], "전년": nat_m.at[sm, "거래량_전년"],
+                     "잠정": "잠정" in str(nat_m.at[sm, "상태"])}
+    w11 = pres.get("11", {}).get("1개월")
+    if w11 and w11["거래"] >= 30:
+        hx["high"] = {"비중": w11["신고가"] / w11["거래"] * 100, "건수": w11["신고가"], "거래": w11["거래"],
+                      "시작": w11["시작"], "끝": w11["끝"]}
+    # 첫 화면 맨 위 '지역별 시세 지도': 시도마다 지도·숫자 파일(maps/<시도>.json), 서울은 화면에 바로
+    (site.out / "maps").mkdir(parents=True, exist_ok=True)
+    ex_first = None
+    for sd, short in SIDO_SHORT.items():
+        pl = C.sido_payload(CX, sd, short, list(reg.loc[reg["sidocd"] == sd, "sggcd"]))
+        (site.out / "maps" / f"{sd}.json").write_text(json.dumps(pl, ensure_ascii=False), encoding="utf-8")
+        if sd == "11":
+            ex_first = pl
+    if UN is not None and "00" in UN[0].index:
+        us = UN[0].loc["00"].dropna()
+        if len(us) >= 2:
+            hx["unsold"] = {"월": us.index[-1], "호수": us.iloc[-1], "증감": us.iloc[-1] - us.iloc[-2]}
+    top = C.home_top(CX, SIDO_SHORT, list(reg["sggcd"]), hx) if RM else ""
+    if top and ex_first:
+        top = C.explorer(CX, SIDO_SHORT, ex_first) + top
+    if top:
+        up_share = {c: v for c, v in stats.set_index("코드")["상승비율"].items() if pd.notna(v)}
+        top += C.policy_section(PX, [("00", "전국", None)] + [(c, SIDO_SHORT[c], f"r/{c}.html") for c in SIDO_SHORT if c in PX],
+                                ref, up_share, SIDO_SHORT) + C.leadlag_section(LL)
+    body = [(C.EX_CSS + top + C.BOARD_CSS + C.CSS + C.MAP_JS + '<section class="home">') if top else
+            (f'<section class="home"><p class="dateline">{gen:%Y년 %-m월 %-d일} 갱신 · 국토교통부 실거래가 '
+             f'{meta["거래수"] / 1e4:,.0f}만 건, 전국 {n_sgg}개 시군구</p>'
+             f"<h1>전국 아파트값 3개월 {pct(nat.get('3개월'))}, 1년 {pct(nat.get('1년'))}</h1>"
+             f'<p class="lead">{ref:%Y년 %-m월} 기준, 같은 단지끼리 비교한 가격지수입니다. 최근 3개월 흐름은 '
+             f'<b>{e(j)}</b>{"로" if j.endswith("류") else "으로"} 판정했습니다.</p>')
+            + '<p class="home-links"><a href="news.html">주요 뉴스</a><a href="today.html">오늘 공개된 거래</a><a href="stats.html">월간 통계</a>'
             '<a href="size.html">전국 84㎡ 시세 순위</a><a href="pyeong.html">평당가 순위</a><a href="volume.html">거래 많은 단지</a><a href="highs.html">신고가 거래</a><a href="change.html">오른 곳·내린 곳</a><a href="unsold.html">미분양 현황</a><a href="r/27.html">대구 실거래가 순위</a></p></section>',
-            '<section class="signal"><h2>지역별 기간 시세</h2><p class="sub">최근 2주일·1달·2달·3달 계약을 '
+            '<section class="signal"><h2>지역별 기간 시세 (실거래)</h2><p class="sub">이번 주(최근 7일)·1개월·2개월·3개월 계약을 '
             '바로 앞 같은 길이 기간과 같은 단지·같은 면적끼리 비교했습니다.</p>'
             f"{period_charts(pres)}"
             f'<details class="as-table"><summary>표로 보기</summary>{period_table(pres)}</details>'
@@ -1970,6 +2193,8 @@ def main():
     body.append("<h2>이번 달 전국 시장 이야기</h2><div class='card brief'>" + briefing_html(nat, None, "시도", None)
                 + "</div>")
     body.append(latest_report_card())
+    if RM:
+        body.append(C.basis_section(CX))
     body.append(site.coupang)
     site.write("index.html", "전국 아파트 실거래가 순위와 시세 흐름 | 실거래가 리포트",
                f"전국 시군구 아파트 실거래가 순위, 1년 전보다 많이 오른 아파트, 지역별 상승·하락 판정을 매일 갱신합니다. "
@@ -1984,7 +2209,11 @@ def main():
     site.write("report-2026-11.html", "2026년 11월 아파트 시장 리포트 | 실거래가 리포트",
                "2026년 11월 전국 아파트 거래 32,360건, 거래는 줄고 가격은 서울·경기만 오른 양극화를 실거래가로 정리했습니다.",
                REPORT_2026_11, [("전국", "index.html"), ("월간 시장 리포트", "reports.html"), ("2026년 11월", None)])
-    privacy = PRIVACY.replace("<h2>접속 기록</h2>", GA_NOTE + "<h2>접속 기록</h2>") if site.ga else PRIVACY
+    privacy = PRIVACY.replace("<h2>접속 기록</h2>", (GA_NOTE if site.ga else "") + (TRACKER_NOTE if site.tr else "")
+                              + "<h2>접속 기록</h2>")
+    if site.tr:
+        privacy = privacy.replace("이용자의 개인정보를 직접 수집하지 않습니다.",
+                                  "아래 '접속 기록 수집'에 적은 접속 정보 외에는 이용자의 개인정보를 수집하지 않습니다.")
     site.write("privacy.html", "개인정보처리방침 | 실거래가 리포트", "실거래가 리포트 개인정보처리방침.", privacy,
                [("전국", "index.html"), ("개인정보처리방침", None)])
     # 404는 임의의 깊은 경로에서 열릴 수 있어 상대 경로가 어긋난다. 첫 화면은 절대 주소로 건다.
@@ -2527,6 +2756,15 @@ GA_NOTE = """<h2>방문 통계</h2>
 개인을 식별하는 정보는 수집하지 않으며, 운영자는 집계된 통계만 봅니다.</li>
 <li>Google 애널리틱스는 쿠키를 사용하며, <a href="https://tools.google.com/dlpage/gaoptout">차단 부가기능</a>이나
 브라우저의 쿠키 거부로 수집을 막을 수 있습니다.</li></ul>
+"""
+
+TRACKER_NOTE = """<h2>접속 기록 수집</h2>
+<ul><li>수집 항목: 접속 IP 주소, 접속 일시, 본 페이지 주소와 들어온 주소(리퍼러), 사이트 안에서 누른 메뉴·링크(이름과 이동한 주소),
+IP 주소로 추정한 대략적 위치(국가·시도·시군구 수준)와 통신사, 브라우저 정보(User-Agent: 기기 종류·운영체제·브라우저), 화면·창 크기, 언어, 시간대</li>
+<li>수집 방법: 페이지를 열거나 사이트 안 링크를 누를 때 자동으로 기록됩니다. 쿠키나 기기 식별자는 사용하지 않습니다.</li>
+<li>이용 목적: 부정 이용·과도한 접속 확인과 차단, 많이 찾는 메뉴를 파악해 사이트를 개선하는 데에만 씁니다.</li>
+<li>보관 기간: 수집일로부터 1년이 지나면 자동으로 삭제합니다.</li>
+<li>제3자 제공·외부 위탁: 없습니다. 기록은 운영자가 관리하는 서버(Cloudflare 데이터센터)에 저장되며 운영자만 볼 수 있습니다.</li></ul>
 """
 
 PRIVACY = """<h1>개인정보처리방침</h1>

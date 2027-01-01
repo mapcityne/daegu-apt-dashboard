@@ -10,6 +10,7 @@
   COUPANG_TRACKING   AF1234567                        (쿠팡 파트너스 trackingCode)
   COUPANG_TEMPLATE   carousel                         (선택, 기본 carousel)
   GA_ID              G-XXXXXXXXXX                     (구글 애널리틱스 4 측정 ID, 방문 통계)
+  TRACKER_URL        https://kapts-log.xxx.workers.dev (자체 접속 기록 서버 주소, tracker/ 참고)
 """
 import json
 import os
@@ -29,7 +30,48 @@ def ga_head(mid: str) -> str:
         return ""
     return (f'<script async src="https://www.googletagmanager.com/gtag/js?id={mid}"></script>\n'
             "<script>window.dataLayer=window.dataLayer||[];function gtag(){dataLayer.push(arguments);}"
-            f"gtag('js',new Date());gtag('config','{mid}');</script>")
+            f"gtag('js',new Date());gtag('config','{mid}');</script>\n" + CLICK_JS)
+
+
+# 사이트 안 링크 클릭 집계(GA4 이벤트 internal_click): 어느 섹션(그 앞 h2의 id)의 어떤 링크를 많이 누르는지.
+# 사이트 안 링크(<a href>)만 센다 — 광고(애드센스·애드핏·쿠팡)는 iframe이나 다른 도메인이라 세지 않으며,
+# 광고 클릭은 각 광고 플랫폼 보고서로만 본다. link_url·link_text는 GA4 기본 측정기준, link_section은 맞춤 측정기준.
+CLICK_JS = (
+    "<script>document.addEventListener('click',function(ev){var a=ev.target.closest&&ev.target.closest('a[href]');"
+    "if(!a||a.host!==location.host||a.closest('.ad,.ad-slot,ins,.coupang'))return;"
+    "var s='',m=a.closest('header,aside,footer,.crumb,.subnav,.hero');"
+    "if(m){s=m.matches('.crumb')?'crumb':m.matches('.subnav')?'subnav':m.matches('.hero')?'hero':m.tagName.toLowerCase();}"
+    "else{var n=a;while(n.parentElement&&!n.parentElement.matches('main'))n=n.parentElement;"
+    "for(var p=n;p;p=p.previousElementSibling){var h=p.matches('h2')?p:p.querySelector&&p.querySelector('h2');"
+    "if(h){s=h.id||h.textContent.trim().slice(0,30);break;}}}"
+    "var u=a.pathname+(a.hash||'');"
+    "gtag('event','internal_click',{link_section:s||'top',link_url:u,link_text:a.textContent.trim().slice(0,40)});"
+    "},{capture:true});</script>")
+
+
+def tracker_head(url: str) -> str:
+    """자체 접속 기록(tracker/worker.js): 페이지 열람과 사이트 안 링크 클릭을 운영자 서버로 보낸다.
+    IP·시각·대략적 위치·통신사·기기(User-Agent)는 서버가 받는 순간 기록하고, 여기서는 페이지·누른 메뉴와
+    화면 크기·언어·시간대만 보낸다. 쿠키·기기 식별자는 쓰지 않는다."""
+    url = (url or "").rstrip("/")
+    if not re.fullmatch(r"https://[a-z0-9.-]+(/[a-z0-9/_-]*)?", url):
+        return ""
+    return ("<script>(function(){var E='" + url + "/e';"
+            "function send(o){o.p=location.pathname;try{var b=JSON.stringify(o);"
+            "if(!(navigator.sendBeacon&&navigator.sendBeacon(E,b)))fetch(E,{method:'POST',body:b,keepalive:true});}catch(e){}}"
+            "var v={t:'view',r:document.referrer.slice(0,200)};"
+            "try{v.sc=screen.width+'x'+screen.height;v.vp=innerWidth+'x'+innerHeight;v.dpr=devicePixelRatio;"
+            "v.tz=Intl.DateTimeFormat().resolvedOptions().timeZone;v.l=navigator.language;v.tp=navigator.maxTouchPoints;}catch(e){}"
+            "send(v);"
+            "document.addEventListener('click',function(ev){var a=ev.target.closest&&ev.target.closest('a[href]');"
+            "if(!a||a.host!==location.host||a.closest('.ad,.ad-slot,ins,.coupang'))return;"
+            "var m=a.closest('header,nav,aside,footer,.crumb,.subnav,.hero'),s='';"
+            "if(m){s=m.matches('.crumb')?'crumb':m.matches('.subnav')?'subnav':m.matches('.hero')?'hero':m.tagName.toLowerCase();}"
+            "else{var n=a;while(n.parentElement&&!n.parentElement.matches('main'))n=n.parentElement;"
+            "for(var q=n;q;q=q.previousElementSibling){var h=q.matches('h2')?q:q.querySelector&&q.querySelector('h2');"
+            "if(h){s=h.textContent.trim().slice(0,30);break;}}}"
+            "send({t:'click',s:s||'top',x:a.textContent.trim().slice(0,40),u:a.pathname+(a.hash||'')});"
+            "},{capture:true});})();</script>\n")
 
 
 def adsense_head(client: str) -> str:

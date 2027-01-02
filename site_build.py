@@ -1065,6 +1065,11 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
     py_dong = q.groupby(["시군구코드", "법정동"])["평당가"].agg(["median", "size"])
     py_sgg = q.groupby("시군구코드")["평당가"].agg(["median", "size"])
     py_rank = py_cx[py_cx["n"] >= CX_RANK_MIN]
+    # 같은 시군구·같은 준공 연차(신축·구축) 단지의 3.3㎡당 중위가(시군구 페이지 '신축·구축 아파트 시세'와 같은 구분)
+    qa = q.dropna(subset=["건축년도"])
+    qa = qa.assign(band=(qa["계약일자"].dt.year - qa["건축년도"].astype(float)).clip(lower=0).map(age_band))
+    py_age = qa.groupby(["시군구코드", "band"]).agg(median=("평당가", "median"), size=("평당가", "size"),
+                                                   cx=("단지키", "nunique"))
     for k, v in info.items():
         g, ga = px_g[k], all_g[k]
         gy = g[g["계약일자"] > last - pd.Timedelta(days=365)]
@@ -1113,7 +1118,7 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
             near += [x for x in sorted(by_sgg[v["sgg"]], key=lambda x: -info[x]["n"]) if x != k and x not in near][:6 - len(near)]
         nrows = [(cx_link(x, info[x]["nm"]), e(info[x]["dong"]), f"{info[x]['n']:,}건",
                   f"{info[x]['main']}㎡ {eok(info[x]['last'])}") for x in near]
-        pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last)
+        pos = cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last, py_age)
         flo = ST.floor_section(ma, v["main"], eok, table)  # 대표 면적 층대별 시세(거래 적으면 빈 문자열)
         peak = ST.peak_section(g, gy, v["main"], last, eok, table)  # 면적별 최고가와 최근 3개월 비교
         yrs = ST.year_section(g, v["main"], start, last, eok, table)  # 대표 면적 계약 연도별 시세
@@ -1166,7 +1171,15 @@ def complex_pages(site, sido, short, t_all, t_px, pc, last, stamp):
 CX_RANK_MIN = 5  # 시군구 안 3.3㎡당 순위에 넣는 단지의 최근 3개월 최소 거래 수
 
 
-def cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last):
+def age_band(age):
+    """준공 연차(계약 연도 − 건축년도) → 시군구 페이지 신축·구축 구분 이름(ST.AGE_BANDS)."""
+    return next((lab for a, b, lab in ST.AGE_BANDS if a <= age <= b), None)
+
+
+CX_AGE_MIN = 10  # 단지 페이지 '같은 연차 단지' 비교에 쓰는 시군구 안 같은 연차 최소 거래 수(단지 3곳 이상과 함께)
+
+
+def cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last, py_age=None):
     """단지 페이지: 최근 3개월 전용 3.3㎡당 중위가를 같은 법정동·시군구와 견주고, 시세가 비슷한 같은 시군구 단지를 잇는다.
     최근 3개월 거래가 3건 미만이면 그리지 않는다."""
     if k not in py_cx.index or py_cx.at[k, "n"] < 3:
@@ -1192,13 +1205,25 @@ def cx_position(k, v, py_cx, py_dong, py_sgg, py_rank, info, near, q0, last):
         txt = f"{v['nm']}의 최근 3개월 전용 3.3㎡당 중위 거래가는 {won3(me)}으로, {cmp[0]}, {cmp[1]}."
     else:
         txt = f"{v['nm']}의 최근 3개월 전용 3.3㎡당 중위 거래가는 {won3(me)}으로, {cmp[0]}."
+    # 같은 시군구 안 같은 준공 연차 단지와 비교(연차는 마지막 계약일 연도 기준)
+    if py_age is not None and pd.notna(v.get("built")):
+        lab = age_band(max(last.year - float(v["built"]), 0))
+        if lab and (sg, lab) in py_age.index:
+            d = py_age.loc[(sg, lab)]
+            if d["size"] >= CX_AGE_MIN and d["cx"] >= 3:
+                r = me / d["median"] * 100 - 100
+                name = f"{sgnm} {lab if lab.startswith('준공') else '준공 ' + lab} 단지"
+                rows.append((f"<a href='../r/{sg}.html#age'>{e(name)}</a>", f"{int(d['size']):,}건",
+                             won3(d["median"]), f'<span class="{sign_cls(pct(r))}">{pct(r)}</span>'))
+                txt += (f" {int(v['built'])}년 준공이라 {name}({int(d['cx'])}곳, {won3(d['median'])})와 견주면 "
+                        f"{pct(abs(r), 0, False)} {'높습니다' if r >= 0 else '낮습니다'}.")
     peers = py_rank[py_rank["sgg"] == sg]
     if n >= CX_RANK_MIN and len(peers) >= 5:
         rk = int((peers["med"] > me).sum()) + 1
         txt += f" {sgnm}에서 최근 3개월 거래가 {CX_RANK_MIN}건 이상인 단지 {len(peers)}곳 가운데 {rk}위입니다."
     out = (f"<h2 id='pos'>{e(dn)}·{e(sgnm)}{josa(sgnm, '과', '와')} 비교</h2><p class='sub'>계약일 {q0:%Y.%m.%d}~{last:%Y.%m.%d} 최근 3개월 거래"
-           "(해제·직거래 제외)의 전용 3.3㎡당 중위 거래가입니다. 면적·층·연식이 다른 거래가 섞인 단순 비교이므로 "
-           "참고용으로만 보세요.</p>" + f"<p>{e(txt)}</p>"
+           "(해제·직거래 제외)의 전용 3.3㎡당 중위 거래가입니다. 같은 연차 단지는 준공 연차(계약 연도 − 건축년도)가 "
+           "같은 구간인 같은 시군구 거래입니다. 면적·층·입지가 다른 거래가 섞인 단순 비교이므로 참고용으로만 보세요.</p>" + f"<p>{e(txt)}</p>"
            + table(["구분", "3개월 거래", "3.3㎡당 중위", "차이"], rows))
     # 시세가 비슷한 같은 시군구 단지(단지 페이지가 있는 곳, 주변 단지 표와 겹치지 않게)
     cand = py_cx[(py_cx["sgg"] == sg) & (py_cx["n"] >= 3) & py_cx.index.isin(list(info))]
